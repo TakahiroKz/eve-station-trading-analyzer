@@ -42,7 +42,7 @@ def test_item_page_compares_active_hubs_and_dashes_the_ones_without_data(client)
     assert _row_of(page, "Hek").count("—") == 6
     assert '<td><a href="/dodixie/">' not in page and '<td><a href="/rens/">' not in page  # inactive hubs are not rows
     assert "<h1>Tritanium — station trading in EVE's trade hubs</h1>" in page
-    assert "<title>Tritanium: price and ROI in EVE&#x27;s trade hubs | EveMarket</title>" in page
+    assert "<title>Tritanium price and ROI in EVE Online | EveMarket</title>" in page
     assert '<meta name="robots" content="index, follow">' in page
 
 

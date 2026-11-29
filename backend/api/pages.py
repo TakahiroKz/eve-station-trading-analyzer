@@ -220,6 +220,22 @@ def _trim(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+TITLE_MAX = 60   # Google shows about 60 characters of a title; longer ones get cut in the results
+
+
+def item_title(name: str) -> str:
+    """The <title> of an item page: the longest variant that fits, never cut mid-word.
+
+    People search "<item> price" or "<item> eve online" (Search Console, Nov 2026), so the item name
+    goes first, followed by "price" and "EVE Online"."""
+    for title in (f"{name} price and ROI in EVE Online | EveMarket",
+                  f"{name} price in EVE Online | EveMarket",
+                  f"{name} price | EveMarket"):
+        if len(title) <= TITLE_MAX:
+            return title
+    return f"{name} | EveMarket"
+
+
 def _json_ld(name: str, path: str, crumbs: list[tuple[str, str]], about: str | None,
              lang: str = "en") -> str:
     data = {
@@ -563,7 +579,7 @@ def item_page(item_ref: str):
         '<p>Want to filter and compare every item? Open the <a href="/">interactive Screener</a>.</p>'
         f"{related_html}"
     )
-    title = _trim(f"{name}: price and ROI in EVE's trade hubs", 56) + " | EveMarket"
+    title = item_title(name)
     description = _trim(
         f"{name} in EVE Online: buy and sell price, ROI and trades per day across Jita, Amarr, Dodixie, "
         f"Rens and Hek. In Jita: {status_label}, buy {_isk(row['best_buy'])}, sell "
