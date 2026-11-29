@@ -1,5 +1,6 @@
 import type { ItemStatus, Status } from "./api";
 import { DONATE_URL } from "./config";
+import { isModifiedClick, itemPagePath } from "./itemLinks";
 import { LANGS, MARKET_PAGES, langPath, marketPagePath, type Lang, type MessageKey, type TFunction } from "./i18n";
 
 // The public landing around the Screener (design B): what the site is, live numbers, the best
@@ -71,14 +72,23 @@ export function BestNow({ t, items, formatPrice, formatRoi, formatCount, onOpen 
       </div>
       <div className="best-grid">
         {items.map((item) => (
-          <button key={item.type_id} className="best-card" onClick={() => onOpen(item.type_id)}>
+          <a
+            key={item.type_id}
+            className="best-card"
+            href={itemPagePath(item.type_id, item.name)}
+            onClick={(e) => {
+              if (isModifiedClick(e)) return;
+              e.preventDefault();
+              onOpen(item.type_id);
+            }}
+          >
             <span className="best-name">{item.name}</span>
             <span className="best-sub">
               {item.category_name ?? "—"} · {t("screener.tradesPerDay", { n: formatCount(item.avg_daily_order_count_7d) })}
             </span>
             <span className="best-roi">+{formatRoi(item.roi)}</span>
             <span className="best-prices">{formatPrice(item.best_buy)} → {formatPrice(item.best_sell)} ISK</span>
-          </button>
+          </a>
         ))}
       </div>
     </section>
