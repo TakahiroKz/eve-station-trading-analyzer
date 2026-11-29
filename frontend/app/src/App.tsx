@@ -17,6 +17,7 @@ import { CapitalPicker, MAX_CAPITAL, MIN_CAPITAL, snapCapital } from "./CapitalP
 import { MyFeesSwitch, readUseMyFees, storeUseMyFees, useSignedIn, useWalletCapital, type FeeProfileInfo } from "./MyFees";
 import { UnitRecommendationBox } from "./UnitRecommendationBox";
 import { ScoreChip, ScorePanel } from "./ScorePanel";
+import { isModifiedClick, itemLinkRel, itemPagePath } from "./itemLinks";
 import "./App.css";
 
 // Remembers that this browser belongs to the signed-in owner, so the public landing (hero,
@@ -1192,7 +1193,18 @@ export default function App() {
         {items.map((item) => (
           <div key={item.type_id} className="data-row clickable" onClick={() => openItem(item.type_id)}>
             <span className="col-item">
-              <span className="row-name">{item.name}</span>
+              <a
+                className="row-name row-link"
+                href={itemPagePath(item.type_id, item.name)}
+                rel={itemLinkRel(item.status)}
+                onClick={(e) => {
+                  // Plain click: the row opens the in-app detail. Modified click: the browser opens the page.
+                  if (isModifiedClick(e)) e.stopPropagation();
+                  else e.preventDefault();
+                }}
+              >
+                {item.name}
+              </a>
               <span className="row-sub">
                 {item.category_name ?? "—"} · {translateSpread(t, item.evaluacion_spread)}
               </span>

@@ -538,6 +538,15 @@
   transition: background 0.12s ease;
 }
 
+.row-link {
+  text-decoration: none;
+}
+
+.row-link:hover,
+.row-link:focus-visible {
+  text-decoration: underline;
+}
+
 .data-row.clickable:hover {
   background: rgba(255, 255, 255, 0.03);
 }
@@ -1245,6 +1254,7 @@
 }
 
 .best-card {
+  text-decoration: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
