@@ -24,6 +24,11 @@ router = APIRouter()
 BASE_URL = f"https://{CANONICAL_HOST}"
 INDEXABLE_STATUSES = ("POTENCIAL", "POTENCIAL_SIN_ORDENES")
 _STATUS_PLACEHOLDERS = ",".join("?" * len(INDEXABLE_STATUSES))
+# An item page is also indexable while the item trades this much in Jita, whatever its status: people
+# search "<item> price", and the page answers that even when the item is not a good opportunity. The
+# status changes every 5 minutes, so a status-only rule kept moving the best-ranked pages in and out
+# of Google's index (Search Console, Nov 2026).
+INDEXABLE_MIN_TRADES = 10.0
 SITEMAP_LANGS = ("en", "es", "de", "fr", "it")
 PAGE_CACHE = "public, max-age=3600"
 HUB_LIMIT = 2000
@@ -452,6 +457,11 @@ def _hubs_section(name: str, hubs) -> tuple[str, str]:
     return table, sentence
 
 
+def item_indexable(status: str | None, trades: float | None, priced: bool) -> bool:
+    """Whether an item page is served with `index`: a candidate status, or a priced and liquid item."""
+    return status in INDEXABLE_STATUSES or (priced and (trades or 0) >= INDEXABLE_MIN_TRADES)
+
+
 @router.get("/items/{item_ref}", response_class=HTMLResponse, include_in_schema=False)
 def item_page(item_ref: str):
     match = re.match(r"^(\d+)(?:-.*)?$", item_ref)
@@ -589,7 +599,7 @@ def item_page(item_ref: str):
         f"{name} — station trading in EVE's trade hubs", canonical_path,
         [("Screener", "/"), ("All items", "/items"), (name, canonical_path)], name,
     )
-    robots = "index, follow" if status in INDEXABLE_STATUSES else "noindex, follow"
+    robots = "index, follow" if item_indexable(status, trades, priced) else "noindex, follow"
     return _html(_page(title, description, canonical_path, body, robots, ld))
 
 

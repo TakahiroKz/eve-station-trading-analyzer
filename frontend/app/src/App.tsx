@@ -1196,7 +1196,7 @@ export default function App() {
               <a
                 className="row-name row-link"
                 href={itemPagePath(item.type_id, item.name)}
-                rel={itemLinkRel(item.status)}
+                rel={itemLinkRel(item.status, item.avg_daily_order_count_7d)}
                 onClick={(e) => {
                   // Plain click: the row opens the in-app detail. Modified click: the browser opens the page.
                   if (isModifiedClick(e)) e.stopPropagation();

@@ -1,4 +1,5 @@
 """SEO: páginas HTML por ítem, índice y sitemap dinámico."""
+import re
 import sqlite3
 
 from backend.api.pages import item_path, slugify
@@ -34,6 +35,36 @@ def test_non_indexable_status_is_noindex(client):
     page = http.get("/items/35-pyerite").text
 
     assert '<meta name="robots" content="noindex, follow">' in page
+
+
+def _set_trades(db_path, type_id, trades, best_buy=4.0):
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE item_status SET avg_daily_order_count_7d = ?, best_buy = ? WHERE type_id = ?",
+                 (trades, best_buy, type_id))
+    conn.commit()
+    conn.close()
+
+
+def _robots(http, path):
+    return re.search(r'<meta name="robots" content="([^"]+)">', http.get(path).text).group(1)
+
+
+def test_a_liquid_item_stays_indexable_whatever_its_status(client):
+    from backend.api.pages import INDEXABLE_MIN_TRADES
+    http, db_path = client
+    seed_item(db_path, 35, "Pyerite", "DESCARTADO")
+    seed_item(db_path, 36, "Mexallon", "EN_OBSERVACION")
+    seed_item(db_path, 37, "Isogen", "DESCARTADO")
+    seed_item(db_path, 38, "Nocxium", "DESCARTADO")
+    _set_trades(db_path, 35, INDEXABLE_MIN_TRADES)
+    _set_trades(db_path, 36, 800)
+    _set_trades(db_path, 37, INDEXABLE_MIN_TRADES - 0.1)
+    _set_trades(db_path, 38, 800, best_buy=0)   # no buy order: no price to show
+
+    assert _robots(http, "/items/35-pyerite") == "index, follow"
+    assert _robots(http, "/items/36-mexallon") == "index, follow"
+    assert _robots(http, "/items/37-isogen") == "noindex, follow"
+    assert _robots(http, "/items/38-nocxium") == "noindex, follow"
 
 
 def test_wrong_slug_redirects_to_the_canonical_url(client):
