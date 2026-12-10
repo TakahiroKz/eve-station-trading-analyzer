@@ -72,7 +72,7 @@ def test_active_market_lists_its_top_items_without_item_links(client):
     assert "Domain" in page
     assert page.index("Pyerite") < page.index("Tritanium")  # ranked by trades per day
     assert "Mexallon" not in page  # not an indexable status
-    assert "/items/" not in page  # per-item pages are Jita only for now
+    assert "/items/" not in page  # no Jita row, so no item page to link to
     assert '<link rel="canonical" href="https://evemarket-analyzer.online/amarr/">' in page
 
 
@@ -98,15 +98,25 @@ def test_all_languages_and_markets_have_a_route(client):
             assert http.get(market_path(lang, slug)).status_code == 200
 
 
-def test_market_without_candidates_or_with_stale_data_is_noindex(client):
+def test_market_without_candidates_or_with_stale_data_is_still_indexable(client):
+    # Robots must not follow anything that changes every cycle (Search Console, Nov 2026).
     http, db_path = client
     _enable(db_path, "amarr")
     _enable(db_path, "hek")
     _seed_market_item(db_path, "amarr", 34, "Tritanium", status="DESCARTADO")
     _seed_market_item(db_path, "hek", 35, "Pyerite", evaluated="datetime('now', '-3 hours')")
 
-    assert '<meta name="robots" content="noindex, follow">' in http.get("/amarr/").text
-    assert '<meta name="robots" content="noindex, follow">' in http.get("/hek/").text
+    assert '<meta name="robots" content="index, follow">' in http.get("/amarr/").text
+    assert '<meta name="robots" content="index, follow">' in http.get("/hek/").text
+
+
+def test_market_top_items_link_to_their_item_page_whatever_the_jita_status(client):
+    http, db_path = client
+    seed_item(db_path, 35, "Pyerite", "DESCARTADO")      # Jita row: the item page exists
+    _enable(db_path, "amarr")
+    _seed_market_item(db_path, "amarr", 35, "Pyerite")
+
+    assert '<a href="/items/35-pyerite">Pyerite</a>' in http.get("/amarr/").text
 
 
 def test_market_item_names_are_html_escaped(client):
@@ -120,7 +130,7 @@ def test_market_item_names_are_html_escaped(client):
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page
 
 
-def test_sitemap_lists_market_pages_only_for_active_markets_with_candidates(client):
+def test_sitemap_lists_every_active_market_page(client):
     http, db_path = client
     seed_item(db_path, 34, "Tritanium", "POTENCIAL")
     _enable(db_path, "amarr")
@@ -130,9 +140,9 @@ def test_sitemap_lists_market_pages_only_for_active_markets_with_candidates(clie
 
     xml = http.get("/sitemap.xml").text
 
-    for lang_path in ("/jita/", "/es/jita/", "/amarr/", "/it/amarr/"):
+    for lang_path in ("/jita/", "/es/jita/", "/amarr/", "/it/amarr/", "/rens/", "/fr/rens/"):
         assert f"<loc>https://evemarket-analyzer.online{lang_path}</loc>" in xml
-    assert "/rens/" not in xml and "/dodixie/" not in xml and "/hek/" not in xml
+    assert "/dodixie/" not in xml and "/hek/" not in xml  # not enabled
     assert 'hreflang="de" href="https://evemarket-analyzer.online/de/amarr/"' in xml
 
 
