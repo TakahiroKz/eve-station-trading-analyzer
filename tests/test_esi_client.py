@@ -107,3 +107,76 @@ def test_orders_workers_comes_from_the_environment_and_never_drops_below_one(mon
     assert EsiClient().orders_workers == 1
     monkeypatch.delenv("ESI_ORDERS_WORKERS")
     assert EsiClient().orders_workers == 8
+
+
+# --- El libro se acorta durante la descarga ---------------------------------------------------------------------
+
+def _book(total_pages, missing):
+    def handler(request):
+        page = int(request.url.params["page"])
+        if page in missing:
+            return httpx.Response(404, json={"error": "Requested page does not exist!"})
+        return httpx.Response(200, json=[{"order_id": page}], headers={"X-Pages": str(total_pages)})
+    return handler
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_get_orders_treats_a_missing_last_page_as_the_end_of_the_book(workers):
+    orders = _client(_book(10, {10}), orders_workers=workers).get_orders(REGION)
+    assert [o["order_id"] for o in orders] == list(range(1, 10))
+
+
+def test_get_orders_allows_one_percent_of_missing_final_pages_and_no_more():
+    assert len(_client(_book(420, {417, 418, 419, 420}), 8).get_orders(REGION)) == 416
+    with pytest.raises(httpx.HTTPStatusError):
+        _client(_book(420, {416, 417, 418, 419, 420}), 8).get_orders(REGION)
+    with pytest.raises(httpx.HTTPStatusError):
+        _client(_book(10, {9, 10}), 4).get_orders(REGION)
+
+
+def test_get_orders_does_not_hide_a_hole_behind_a_missing_tail():
+    with pytest.raises(httpx.HTTPStatusError):
+        _client(_book(420, {200, 420}), 8).get_orders(REGION)
+
+
+def test_get_orders_still_fails_if_the_first_page_is_missing():
+    with pytest.raises(httpx.HTTPStatusError):
+        _client(_book(1, {1}), 4).get_orders(REGION)
+
+
+def test_active_types_end_at_a_missing_last_page_but_not_before():
+    def handler_for(missing):
+        def handler(request):
+            page = int(request.url.params["page"])
+            if page == missing:
+                return httpx.Response(404, json={})
+            return httpx.Response(200, json=[page], headers={"X-Pages": "4"})
+        return handler
+    assert _client(handler_for(4), 1).get_active_type_ids(REGION) == [1, 2, 3]
+    for missing in (1, 3):
+        with pytest.raises(httpx.HTTPStatusError):
+            _client(handler_for(missing), 1).get_active_type_ids(REGION)
+
+
+def test_get_retries_a_timeout_a_limited_number_of_times(monkeypatch):
+    monkeypatch.setattr("ingestion.esi_client.time.sleep", lambda s: None)
+    calls = []
+
+    def handler_failing(times):
+        def handler(request):
+            calls.append(1)
+            if len(calls) <= times:
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(200, json=[{"order_id": 1}], headers={"X-Pages": "1"})
+        return handler
+
+    client = _client(handler_failing(2), 1)
+    client.max_retries = 5
+    assert client.get_orders(REGION) == [{"order_id": 1}] and len(calls) == 3
+
+    calls.clear()
+    client = _client(handler_failing(99), 1)
+    client.max_retries = 5
+    with pytest.raises(httpx.ReadTimeout):
+        client.get_orders(REGION)
+    assert len(calls) == 3

@@ -47,7 +47,7 @@ from ingestion.arbitrage_routes import refresh_routes
 from scheduler.arbitrage_job import StationSink, build_station_sink, collect_structures, run_arbitrage
 from scheduler.indexnow_job import run_indexnow
 from ingestion.markets import Market, UnknownMarketError, list_markets
-from ingestion.wallet import get_current_wallet_balance
+from ingestion.wallet import balance_or_last_known, get_current_wallet_balance
 from reporting.excel_writer import EveCalculatorRegistro
 from notifications.events import NewOpportunity, TrendChanged, dispatch, flush_notifications
 from storage.db import (
@@ -251,6 +251,7 @@ def ingest_history(client: EsiClient, region_id: int, db_path: str, type_ids: li
             )
         }
     failures = 0
+    rejected: list[int] = []
 
     def flush() -> None:
         for pending_type_id, pending_row in pending:
@@ -267,7 +268,12 @@ def ingest_history(client: EsiClient, region_id: int, db_path: str, type_ids: li
                 try:
                     history = future.result()
                 except httpx.HTTPStatusError as exc:
-                    if exc.response.status_code != 404:
+                    if exc.response.status_code == 400:
+                        # La ESI rechaza unos pocos tipos (siempre los mismos) que siguen teniendo órdenes: una
+                        # línea al final en vez de un traceback por tipo. Cuentan igual como fallo, por si fueran muchos.
+                        rejected.append(type_id)
+                        failures += 1
+                    elif exc.response.status_code != 404:
                         # 404 es esperado (ítem nunca transado en esta región); cualquier otro
                         # código sí es un fallo real digno de traceback.
                         logger.exception("Fallo al traer histórico de type_id=%s", type_id)
@@ -296,6 +302,9 @@ def ingest_history(client: EsiClient, region_id: int, db_path: str, type_ids: li
                     logger.info("Histórico procesado: %d/%d", done, len(type_ids))
 
         flush()
+        if rejected:
+            logger.warning("Histórico de %s: la ESI rechaza %d tipos (400): %s", market_id, len(rejected),
+                           ", ".join(map(str, sorted(rejected)[:20])))
         logger.info("Histórico completado para %d tipos", len(type_ids))
         if failures > max(10, len(type_ids) * HISTORY_MAX_FAILURE_RATE):
             # Lo traído ya quedó guardado; fallar hace que el mercado figure como fallido y que el
@@ -449,8 +458,11 @@ def screen_opportunities(db_path: str, excel_path: str,
             else settings["volumen_deseado_fallback"]
         )
 
-        wallet_balance = get_current_wallet_balance()
-        if wallet_balance is not None:
+        wallet_balance, last_known_at = balance_or_last_known(conn, get_current_wallet_balance())
+        if last_known_at is not None:
+            logger.warning("Sin wallet disponible; se usa el último saldo leído (%s): %.2f ISK",
+                           last_known_at.isoformat(timespec="seconds"), wallet_balance)
+        elif wallet_balance is not None:
             logger.info("Wallet ISK: %.2f — posición por ítem = %.0f%% de eso / precio de compra",
                         wallet_balance, position_pct * 100)
         else:

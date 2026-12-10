@@ -204,3 +204,14 @@ def test_ping_does_not_swallow_other_database_errors(client, monkeypatch):
 
     with pytest.raises(sqlite3.OperationalError):
         _ping(http)
+
+
+def test_simultaneous_first_pings_of_one_visit_never_fail(client):
+    # Both used to see "no such visit" and insert it: the second got a 500 (seen live 2026-12-10).
+    from concurrent.futures import ThreadPoolExecutor
+    http, db_path = client
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        codes = list(pool.map(lambda _: _ping(http).status_code, range(16)))
+    assert codes == [204] * 16
+    assert _rows(db_path, "SELECT visit_count FROM analytics_visitor")[0]["visit_count"] == 1
+    assert _rows(db_path, "SELECT pageviews FROM analytics_visit")[0]["pageviews"] == 16

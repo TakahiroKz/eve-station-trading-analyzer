@@ -107,6 +107,10 @@ def ping(body: PingIn, request: Request) -> Response:
     conn = _db()
     try:
         _ensure_schema(conn)
+        # Reserva la escritura ANTES de leer: dos pings simultáneos de una visita nueva la daban los dos por
+        # inexistente (500 por visit_id repetido), y leer primero hace fallar la escritura sin esperar al
+        # busy timeout si el motor guardó algo entre medias.
+        conn.execute("BEGIN IMMEDIATE")
         visit = conn.execute(
             "SELECT visitor_id, started_at, active_seconds, pageviews FROM analytics_visit "
             "WHERE visit_id = ?", (body.s,),
