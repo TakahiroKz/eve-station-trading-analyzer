@@ -36,7 +36,7 @@ PUBLIC_CACHE = {"Cache-Control": "public, max-age=60"}
 CAPITAL_MIN, CAPITAL_MAX = 1_000_000.0, 1e13
 DEFAULT_CAPITAL = 1_000_000_000.0
 SORTS = {"name", "units", "avg_buy", "avg_sell", "investment", "taxes", "net_profit", "roi", "volume_m3",
-         "isk_per_m3", "est_days_to_sell", "price_vs_avg", "profit_per_jump"}
+         "isk_per_m3", "est_days_to_sell", "price_vs_avg", "profit_per_jump", "jumps"}
 # Presupuesto de la caché de resultados en filas (no en entradas): una entrada del modo B son ~19k filas (~20 MB),
 # así que 100k filas ≈ 100 MB por proceso. La entrada más reciente se conserva siempre.
 RESULT_CACHE_MAX_ROWS = 100_000
@@ -153,7 +153,7 @@ def _row(gen: Generation, c: Candidate, result) -> dict:
         "dest_avg_price_7d": round(c.dest_avg_price_7d, 2) if c.dest_avg_price_7d else None,
         "price_vs_avg": round(vs_avg, 4) if vs_avg is not None else None,
         "above_avg_cap": vs_avg is not None and vs_avg > gen.max_vs_avg,
-        # Ruta: vacía hasta la fase que use ESI /route (flag=secure). La ganancia por salto usa la del jugador.
+        # Ruta segura (ESI /route?flag=secure), vacía si el par aún no tiene ruta. La ganancia por salto usa la del jugador.
         "jumps": c.jumps, "route_all_highsec": c.route_all_highsec, "lowsec_systems": c.lowsec_systems,
         "profit_per_jump": round(result.net_profit / c.jumps, 2) if c.jumps else None,
         "shipping_cost": None, "computed_at": c.computed_at,
@@ -269,6 +269,7 @@ def list_arbitrage(
     broker_relations: int | None = Query(default=None, ge=0, le=5),
     profile: str | None = Query(default=None, pattern="^mine$"),
     within_avg_cap: bool = False,
+    highsec_only: bool = False,
     sort: str = "net_profit",
     order: str = "desc",
     limit: int = Query(default=50, ge=1, le=500),
@@ -300,6 +301,8 @@ def list_arbitrage(
         and (not needle or needle in r["name"].lower())
         # Opcional (apagado por defecto): solo precios con promedio de 7 días y dentro del tope.
         and (not within_avg_cap or (r["price_vs_avg"] is not None and not r["above_avg_cap"]))
+        # Solo rutas seguras conocidas y sin sistemas de low/null (las que aún no tienen ruta quedan fuera).
+        and (not highsec_only or r["route_all_highsec"] is True)
     ]
     reverse = order == "desc"
     if sort == "name":

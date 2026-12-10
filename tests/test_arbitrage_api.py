@@ -209,10 +209,30 @@ def test_disabled_station_is_rejected_and_override_is_used(market, client):
     assert all(i["to"] != "dodixie" for i in market.get(f"/api/arbitrage?{SKILLS}").json()["items"])
 
 
-def test_route_fields_are_empty_until_the_route_phase(market):
+def test_route_fields_are_empty_while_the_pair_has_no_route(market):
     row = market.get(f"/api/arbitrage?{SKILLS}").json()["items"][0]
     assert row["jumps"] is None and row["route_all_highsec"] is None and row["lowsec_systems"] is None
     assert row["profit_per_jump"] is None
+
+
+def test_routes_give_profit_per_jump_sorting_and_a_highsec_filter(market, client):
+    _, db_path = client
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE arbitrage_opportunities SET jumps = 9, route_all_highsec = 1, lowsec_systems = 0 "
+                 "WHERE dest_station_id = ?", (AMARR,))
+    conn.execute("UPDATE arbitrage_opportunities SET jumps = 15, route_all_highsec = 0, lowsec_systems = 2 "
+                 "WHERE dest_station_id = ?", (DODIXIE,))
+    conn.commit()
+    conn.close()
+    items = market.get(f"/api/arbitrage?{SKILLS}&sort=jumps&order=desc").json()["items"]
+    assert [i["to"] for i in items] == ["dodixie", "amarr", "amarr"]
+    dodixie = items[0]
+    assert dodixie["lowsec_systems"] == 2 and dodixie["route_all_highsec"] is False
+    assert dodixie["profit_per_jump"] == round(dodixie["net_profit"] / 15, 2)
+    safe = market.get(f"/api/arbitrage?{SKILLS}&highsec_only=true").json()["items"]
+    assert safe and all(i["to"] == "amarr" and i["route_all_highsec"] is True for i in safe)
+    by_jump = market.get(f"/api/arbitrage?{SKILLS}&sort=profit_per_jump").json()["items"]
+    assert [i["profit_per_jump"] for i in by_jump] == sorted((i["profit_per_jump"] for i in by_jump), reverse=True)
 
 
 def test_detail_lists_every_tranche(market):

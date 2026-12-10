@@ -13,7 +13,7 @@ const PAGE_SIZE = 50;
 const SKILLS_KEY = "arb.skills";
 
 type SortKey = "name" | "units" | "avg_buy" | "avg_sell" | "investment" | "taxes" | "net_profit" | "roi" | "volume_m3"
-  | "isk_per_m3" | "est_days_to_sell" | "price_vs_avg";
+  | "isk_per_m3" | "est_days_to_sell" | "price_vs_avg" | "jumps" | "profit_per_jump";
 interface Skills { accounting: number; broker_relations: number }
 
 function loadSkills(): Skills | null {
@@ -50,6 +50,7 @@ export function ArbitragePage({ t, locale, categories }: { t: TFunction; locale:
   const [minRoi, setMinRoi] = useState("");
   const [query, setQuery] = useState("");
   const [withinCap, setWithinCap] = useState(false);
+  const [highsecOnly, setHighsecOnly] = useState(false);
   const [debounced, setDebounced] = useState({ minProfit: "", minRoi: "", query: "" });
   const [sort, setSort] = useState<SortKey>("net_profit");
   const [order, setOrder] = useState<"asc" | "desc">("desc");
@@ -91,12 +92,13 @@ export function ArbitragePage({ t, locale, categories }: { t: TFunction; locale:
     if (debounced.minRoi && Number.isFinite(roi)) p.set("min_roi", String(roi));
     if (debounced.query.trim()) p.set("q", debounced.query.trim());
     if (mode === "instant_order" && withinCap) p.set("within_avg_cap", "true");
+    if (highsecOnly) p.set("highsec_only", "true");
     p.set("sort", sort);
     p.set("order", order);
     p.set("limit", String(PAGE_SIZE));
     p.set("offset", String(page * PAGE_SIZE));
     return p;
-  }, [feeParams, mode, from, to, capital, category, debounced, withinCap, sort, order, page]);
+  }, [feeParams, mode, from, to, capital, category, debounced, withinCap, highsecOnly, sort, order, page]);
 
   const canQuery = signedIn || skills !== null;
   const askSkills = !signedIn && (skills === null || needSkills || editingSkills);
@@ -150,7 +152,7 @@ export function ArbitragePage({ t, locale, categories }: { t: TFunction; locale:
       </button>
     </th>
   );
-  const columns = orderMode ? 13 : 11;
+  const columns = orderMode ? 15 : 13;
 
   return (
     <main className="arb-page">
@@ -216,6 +218,10 @@ export function ArbitragePage({ t, locale, categories }: { t: TFunction; locale:
             <input type="search" value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} placeholder={t("arb.searchPlaceholder")} />
           </label>
         </div>
+        <label className="arb-check" title={t("arb.jumpsHelp")}>
+          <input type="checkbox" checked={highsecOnly} onChange={(e) => { setHighsecOnly(e.target.checked); setPage(0); }} />
+          {t("arb.highsecOnly")}
+        </label>
         {orderMode && (
           <label className="arb-check" title={t("arb.avgCapHelp", { k: dec.format(data?.max_price_vs_avg ?? 1.5) })}>
             <input type="checkbox" checked={withinCap} onChange={(e) => { setWithinCap(e.target.checked); setPage(0); }} />
@@ -243,6 +249,8 @@ export function ArbitragePage({ t, locale, categories }: { t: TFunction; locale:
                   {header("roi", "arb.col.roi")}
                   {header("volume_m3", "arb.col.m3")}
                   {header("isk_per_m3", "arb.col.iskM3")}
+                  {header("jumps", "arb.col.jumps")}
+                  {header("profit_per_jump", "arb.col.perJump")}
                   {orderMode && header("est_days_to_sell", "arb.col.days")}
                   {orderMode && header("price_vs_avg", "arb.col.vsAvg")}
                 </tr>
@@ -271,6 +279,12 @@ export function ArbitragePage({ t, locale, categories }: { t: TFunction; locale:
                         <td className="num pos">{pct.format(r.roi)}</td>
                         <td className="num">{r.volume_m3 != null ? dec.format(r.volume_m3) : "—"}</td>
                         <td className="num">{r.isk_per_m3 != null ? isk.format(r.isk_per_m3) : "—"}</td>
+                        <td className={r.lowsec_systems ? "num arb-warn" : "num"}
+                          title={r.jumps == null ? t("arb.noRoute")
+                            : r.lowsec_systems ? t("arb.lowsecTitle", { n: String(r.lowsec_systems) }) : t("arb.jumpsHelp")}>
+                          {r.jumps == null ? "—" : `${r.lowsec_systems ? "⚠ " : ""}${isk.format(r.jumps)}`}
+                        </td>
+                        <td className="num">{r.profit_per_jump != null ? isk.format(r.profit_per_jump) : "—"}</td>
                         {orderMode && <td className="num">{r.est_days_to_sell != null ? dec.format(r.est_days_to_sell) : "—"}</td>}
                         {orderMode && (
                           <td className={r.above_avg_cap ? "num arb-warn" : "num"}
