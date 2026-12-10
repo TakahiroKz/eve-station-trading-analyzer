@@ -535,6 +535,7 @@ export const de: Messages = {
   "arb.modeOrderHelp": "Kaufe von den Verkaufsaufträgen am Start und stelle am Ziel einen Verkaufsauftrag einen Tick unter dem besten Preis ein. Umsatzsteuer und Maklergebühr fallen an; die Menge ist auf 25 % des Tagesvolumens am Ziel begrenzt.",
   "arb.from": "Startstation",
   "arb.to": "Zielstation",
+  "arb.copyStation": "Namen kopieren, um ihn in EVE einzufügen",
   "arb.allStations": "Alle",
   "arb.category": "Kategorie",
   "arb.allCategories": "Alle Kategorien",

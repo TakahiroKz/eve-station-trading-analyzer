@@ -535,6 +535,7 @@ export const it: Messages = {
   "arb.modeOrderHelp": "Compri dagli ordini di vendita dell'origine e metti un ordine di vendita a destinazione un tick sotto il prezzo migliore. Paga tassa sulle vendite e commissione di intermediazione; le unità sono limitate al 25 % del volume giornaliero della destinazione.",
   "arb.from": "Stazione di origine",
   "arb.to": "Stazione di destinazione",
+  "arb.copyStation": "Copia il nome da incollare in EVE",
   "arb.allStations": "Tutte",
   "arb.category": "Categoria",
   "arb.allCategories": "Tutte le categorie",

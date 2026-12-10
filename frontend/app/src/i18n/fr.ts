@@ -535,6 +535,7 @@ export const fr: Messages = {
   "arb.modeOrderHelp": "Achetez aux ordres de vente de l'origine et placez un ordre de vente à destination un tick sous le meilleur prix. Taxe de vente et frais de courtage ; les unités sont limitées à 25 % du volume journalier de la destination.",
   "arb.from": "Station d'origine",
   "arb.to": "Station de destination",
+  "arb.copyStation": "Copier le nom pour le coller dans EVE",
   "arb.allStations": "Toutes",
   "arb.category": "Catégorie",
   "arb.allCategories": "Toutes les catégories",

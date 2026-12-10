@@ -1792,6 +1792,12 @@
 .arb-row:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: -2px; }
 .arb-item { white-space: normal; min-width: 180px; }
 .arb-item small { display: block; font-size: 11px; color: var(--ink-dim); }
+.arb-route { white-space: normal; min-width: 260px; }
+.arb-station { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1.5; }
+.arb-station-name { user-select: all; }
+.arb-arrow { color: var(--ink-dim); }
+.arb-copy { background: none; border: 1px solid var(--line); border-radius: 4px; color: var(--ink-dim); padding: 0 5px; font-size: 11px; cursor: pointer; line-height: 1.5; }
+.arb-copy:hover, .arb-copy:focus-visible { color: var(--ink); border-color: var(--accent-cyan); }
 .arb-detail > td { background: var(--bg-1); padding: 8px 12px 12px 28px; }
 .arb-tranches { border-collapse: collapse; font-size: 12px; }
 .arb-tranches th, .arb-tranches td { padding: 4px 10px; border-bottom: 1px solid var(--line); text-align: right; }
