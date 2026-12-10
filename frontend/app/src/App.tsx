@@ -13,6 +13,7 @@ import { useI18n } from "./i18n/useI18n";
 import { BEST_COUNT, BEST_MIN_ROI, BestNow, FaqSection, Hero, HowItWorks, MarketsSection, SiteFooter, Stats, SupportBand } from "./Landing";
 import { AccountMenu } from "./AccountMenu";
 import { SimulatorButton } from "./SimulatorPanel";
+import { ArbitrageButton } from "./ArbitragePanel";
 import { CapitalPicker, MAX_CAPITAL, MIN_CAPITAL, snapCapital } from "./CapitalPicker";
 import { MyFeesSwitch, readUseMyFees, storeUseMyFees, useSignedIn, useWalletCapital, type FeeProfileInfo } from "./MyFees";
 import { UnitRecommendationBox } from "./UnitRecommendationBox";
@@ -276,7 +277,8 @@ export default function App() {
       if (market === DEFAULT_MARKET) params.delete(MARKET_KEY);
       else params.set(MARKET_KEY, market);
       const rest = params.toString();
-      window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : ""));
+      // The hash is kept: it opens panels such as #arbitrage.
+      window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
       window.localStorage.setItem(MARKET_KEY, market);
     } catch {
       // Storage or history can be blocked; the choice then lasts only for this visit.
@@ -669,6 +671,7 @@ export default function App() {
           )}
           <div className={authenticated ? "navbar-links" : "navbar-links is-public"}>
             <SimulatorButton t={t} />
+            <ArbitrageButton t={t} locale={locale} categories={categories} />
             <AccountMenu t={t} />
             <label className="lang-picker">
               <svg className="lang-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18" /></svg>

@@ -1,0 +1,53 @@
+"""Tasas de comisión del módulo de arbitraje, salidas del mismo motor de comisiones (finance/fees.py) que el resto.
+
+Sales tax: depende de Accounting. Broker fee: de Broker Relations y de los standings con el dueño de la estación de
+DESTINO y su facción (por eso va por hub). Las compras instantáneas no pagan broker fee.
+"""
+from dataclasses import dataclass
+from decimal import Decimal
+
+from finance.fees import Profile, Venue, broker_fee_rate, sales_tax_rate
+from finance.hubs import HUBS, Hub
+from finance.rules import DEFAULT_RULES
+
+
+@dataclass(frozen=True)
+class ArbitrageFees:
+    sales_tax: float
+    broker_fee: dict[int, float]          # station_id de destino → broker fee
+
+    def broker_for(self, station_id: int) -> float:
+        return self.broker_fee[station_id]
+
+    def key(self) -> tuple:
+        """Clave estable para cachear resultados calculados con estas tasas."""
+        return (round(self.sales_tax, 6), tuple(sorted((s, round(b, 6)) for s, b in self.broker_fee.items())))
+
+
+def _rate(value: Decimal) -> float:
+    return float(value.quantize(Decimal("0.000001")))
+
+
+def fees_for(profiles: dict[int, Profile]) -> ArbitrageFees:
+    """Tasas con un perfil por estación de destino (los standings cambian de un hub a otro; las skills no)."""
+    any_profile = next(iter(profiles.values()))
+    return ArbitrageFees(
+        sales_tax=_rate(sales_tax_rate(any_profile)),
+        broker_fee={station: _rate(broker_fee_rate(p, Venue("NPC"))) for station, p in profiles.items()},
+    )
+
+
+def fees_from_skills(accounting: int, broker_relations: int, hubs: tuple[Hub, ...] = HUBS) -> ArbitrageFees:
+    """Jugador sin sesión: las dos skills que escribe a mano, standings 0."""
+    profile = Profile(broker_relations=broker_relations, accounting=accounting)
+    profile.validate()
+    return fees_for({hub.station_id: profile for hub in hubs})
+
+
+def lowest_fees(hubs: tuple[Hub, ...] = HUBS) -> ArbitrageFees:
+    """Las tasas más bajas posibles (Accounting V, Broker Relations V, standings 10): el job calcula los candidatos con
+    ellas, así ninguna oportunidad que exista para algún jugador queda fuera de la tabla."""
+    top = DEFAULT_RULES.max_skill_level
+    best = Profile(broker_relations=top, accounting=top, faction_standing=DEFAULT_RULES.max_standing,
+                   corp_standing=DEFAULT_RULES.max_standing)
+    return fees_for({hub.station_id: best for hub in hubs})

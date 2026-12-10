@@ -155,6 +155,11 @@ class EsiClient:
         response = self._get(f"/universe/types/{type_id}/")
         return response.json()["group_id"]
 
+    def get_type_packaged_volume(self, type_id: int) -> float | None:
+        """GET /universe/types/{type_id}/ — volumen empaquetado en m³ (None si la ESI no lo trae)."""
+        value = self._get(f"/universe/types/{type_id}/").json().get("packaged_volume")
+        return float(value) if value is not None else None
+
     def get_group(self, group_id: int) -> dict:
         """GET /universe/groups/{group_id}/ — nombre del grupo y category_id."""
         response = self._get(f"/universe/groups/{group_id}/")

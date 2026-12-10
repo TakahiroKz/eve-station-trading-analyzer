@@ -227,6 +227,54 @@ CREATE TABLE IF NOT EXISTS app_settings (
     updated_at     TEXT NOT NULL
 );
 
+-- Volumen empaquetado (m³) por ítem (ESI /universe/types/{id}/ packaged_volume). Solo informativo (m³ e ISK/m³
+-- del módulo de arbitraje). NULL = la ESI no lo trae. Caché: se rellena por lotes en cada ciclo.
+CREATE TABLE IF NOT EXISTS item_volume (
+    type_id          INTEGER PRIMARY KEY,
+    packaged_volume  REAL,
+    fetched_at       TEXT NOT NULL
+);
+
+-- Libro de órdenes de la ESTACIÓN de cada hub (location_id = estación de finance/hubs.py), solo de los ítems y
+-- rangos de precio que el arbitraje puede usar. Estado vigente: arbitrage_job lo reemplaza en cada ciclo, sin
+-- histórico (el libro completo de las 5 estaciones son ~550.000 órdenes; reescribirlas cada 5 min inflaría el WAL).
+CREATE TABLE IF NOT EXISTS hub_order (
+    station_id     INTEGER NOT NULL,
+    type_id        INTEGER NOT NULL,
+    is_buy_order   INTEGER NOT NULL,
+    price          REAL NOT NULL,
+    volume_remain  INTEGER NOT NULL,
+    min_volume     INTEGER NOT NULL DEFAULT 1,
+    issued         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_hub_order_type ON hub_order(type_id, station_id, is_buy_order);
+
+-- Candidatos de arbitraje entre hubs (estación → estación), por modo. Se calculan con las comisiones MÁS BAJAS
+-- posibles (Accounting V, Broker Relations V, standings 10) para no perder ninguna oportunidad: la API los recalcula
+-- con las comisiones y el capital de cada jugador. shipping_cost queda reservado (sin lógica todavía).
+CREATE TABLE IF NOT EXISTS arbitrage_opportunities (
+    mode                TEXT NOT NULL CHECK (mode IN ('instant_instant', 'instant_order')),
+    origin_station_id   INTEGER NOT NULL,
+    dest_station_id     INTEGER NOT NULL,
+    type_id             INTEGER NOT NULL,
+    capital             REAL NOT NULL,
+    units               INTEGER NOT NULL,
+    avg_buy             REAL NOT NULL,
+    avg_sell_or_target  REAL NOT NULL,
+    investment          REAL NOT NULL,
+    taxes               REAL NOT NULL,
+    net_profit          REAL NOT NULL,
+    roi                 REAL NOT NULL,
+    volume_m3           REAL,
+    isk_per_m3          REAL,
+    est_days_to_sell    REAL,
+    dest_daily_volume   REAL,
+    dest_avg_price_7d   REAL,   -- precio medio ponderado de 7 días en el destino (métrica informativa, no filtra)
+    shipping_cost       REAL,
+    computed_at         TEXT NOT NULL,
+    PRIMARY KEY (mode, origin_station_id, dest_station_id, type_id)
+);
+
 -- Las claves primarias de market_history, market_snapshot e item_status ya cubren (market_id, type_id, ...).
 CREATE INDEX IF NOT EXISTS idx_status_market_status ON item_status(market_id, status);
 CREATE INDEX IF NOT EXISTS idx_opportunity_market_type ON opportunity_log(market_id, type_id);

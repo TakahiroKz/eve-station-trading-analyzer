@@ -17,8 +17,10 @@ export function snapCapital(n: number): number {
 
 const PRESETS = [50_000_000, 250_000_000, REFERENCE_CAPITAL, 5_000_000_000];
 
-export function CapitalPicker({ value, onChange, t, locale }: {
+export function CapitalPicker({ value, onChange, t, locale, whole = false }: {
   value: number | null; onChange: (capital: number | null) => void; t: TFunction; locale: string;
+  /** The whole capital is used (arbitrage), not one position of POSITION_FRACTION: no per-position hints. */
+  whole?: boolean;
 }) {
   const current = value ?? REFERENCE_CAPITAL;
   const isPreset = PRESETS.includes(current);
@@ -53,7 +55,7 @@ export function CapitalPicker({ value, onChange, t, locale }: {
             key={n}
             className={!customMode && current === n ? "tab active" : "tab"}
             aria-pressed={!customMode && current === n}
-            title={t("capital.pillTitle", { position: isk(n * POSITION_FRACTION) })}
+            title={whole ? `${isk(n)} ISK` : t("capital.pillTitle", { position: isk(n * POSITION_FRACTION) })}
             onClick={() => pick(n)}
           >
             {t("capital.pill", { n: millions(n) })}
@@ -79,6 +81,9 @@ export function CapitalPicker({ value, onChange, t, locale }: {
           </>
         )}
       </div>
+      {whole ? (
+        <p className="capital-position">{t("arb.capitalBasis", { isk: isk(current) })}</p>
+      ) : (
       <p className="capital-position">
         <strong>{t("capital.position", { pct, position: isk(current * POSITION_FRACTION) })}</strong>
         {" · "}
@@ -92,6 +97,7 @@ export function CapitalPicker({ value, onChange, t, locale }: {
           </>
         )}
       </p>
+      )}
     </div>
   );
 }
