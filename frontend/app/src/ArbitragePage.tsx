@@ -1,7 +1,7 @@
 // Arbitrage Trading page (/arbitrage/, /es/arbitrage/...): buy in one hub station and sell in another. Two modes (instant/instant and instant/sell order),
 // filters, a sortable paginated table and a per-tranche breakdown. All maths happens on the server; fees come from the
 // signed-in player's profile or, for visitors, from the two skills they type here (remembered in this browser).
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState, type MouseEvent } from "react";
 import {
   arbitrageApi, SkillsRequired, type ArbDetail, type ArbMode, type ArbPage, type ArbRow, type ArbStation, type Category,
 } from "./api";
@@ -35,7 +35,8 @@ export function ArbitragePage({ t, locale, categories }: { t: TFunction; locale:
   useEffect(() => {
     arbitrageApi.stations().then((list) => setStations(list.filter((s) => s.available))).catch(() => {});
   }, []);
-  const stationName = useMemo(() => Object.fromEntries(stations.map((s) => [s.slug, s.label])), [stations]);
+  // Full in-game name (e.g. "Jita IV - Moon 4 - Caldari Navy Assembly Plant"): pasteable into EVE search to set the destination.
+  const stationName = useMemo(() => Object.fromEntries(stations.map((s) => [s.slug, s.name || s.label])), [stations]);
   const origins = stations.filter((s) => s.source);
   const destinations = stations.filter((s) => s.destination);
   const [skills, setSkills] = useState<Skills | null>(loadSkills);
@@ -257,7 +258,10 @@ export function ArbitragePage({ t, locale, categories }: { t: TFunction; locale:
                         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(r); } }}>
                         <td className="arb-item"><span aria-hidden="true">{open === key ? "▾" : "▸"}</span> {r.name}
                           {r.category_name && <small>{r.category_name}</small>}</td>
-                        <td className="arb-route">{stationName[r.from] ?? r.from} → {stationName[r.to] ?? r.to}</td>
+                        <td className="arb-route">
+                          <StationCopy t={t} name={stationName[r.from] ?? r.from} label={t("arb.from")} />
+                          <StationCopy t={t} name={stationName[r.to] ?? r.to} label={t("arb.to")} arrow />
+                        </td>
                         <td className="num">{isk.format(r.units)}</td>
                         <td className="num">{price.format(r.avg_buy)}</td>
                         <td className="num">{price.format(r.avg_sell)}</td>
@@ -370,5 +374,27 @@ function SkillsForm({ t, initial, onSave }: { t: TFunction; initial: Skills | nu
         <button className="btn-primary" type="submit">{t("arb.skillsSave")}</button>
       </div>
     </form>
+  );
+}
+
+// One station of the route: full name plus a copy button (does not toggle the row).
+function StationCopy({ t, name, label, arrow = false }: { t: TFunction; name: string; label: string; arrow?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const copy = (e: MouseEvent) => {
+    e.stopPropagation();
+    navigator.clipboard?.writeText(name).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {});
+  };
+  return (
+    <span className="arb-station" title={`${label}: ${name}`}>
+      {arrow && <span className="arb-arrow" aria-hidden="true">→</span>}
+      <span className="arb-station-name">{name}</span>
+      <button type="button" className="arb-copy" onClick={copy} onKeyDown={(e) => e.stopPropagation()}
+        aria-label={`${t("arb.copyStation")}: ${name}`} title={t("arb.copyStation")}>
+        {copied ? "✓" : "⧉"}
+      </button>
+    </span>
   );
 }

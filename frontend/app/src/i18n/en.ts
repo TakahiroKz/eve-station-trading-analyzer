@@ -535,6 +535,7 @@ export const en = {
   "arb.modeOrderHelp": "Buy from the sell orders in the origin and list a sell order in the destination one tick under the best price. Pays sales tax and broker fee; units are capped at 25 % of the destination's daily volume.",
   "arb.from": "Origin station",
   "arb.to": "Destination station",
+  "arb.copyStation": "Copy name to paste in EVE",
   "arb.allStations": "All",
   "arb.category": "Category",
   "arb.allCategories": "All categories",
