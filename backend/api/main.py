@@ -26,6 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from backend.api.analytics import private_router as analytics_private_router
+from backend.api.arbitrage import router as arbitrage_router
 from backend.api.auth import router as auth_router
 from backend.api.finance import router as finance_router
 from backend.api.me import router as me_router
@@ -106,6 +107,7 @@ app.include_router(analytics_router)
 app.include_router(pages_router)
 app.include_router(market_pages_router)
 app.include_router(indexnow_router)
+app.include_router(arbitrage_router)
 
 
 TREND_LABELS = {"up", "down", "flat", "lowliq", "nodata"}

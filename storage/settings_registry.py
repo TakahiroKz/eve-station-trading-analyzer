@@ -238,10 +238,28 @@ SETTINGS: list[SettingDef] = [
         "max_market_data_age_min", "Puntaje", "Antigüedad máxima de los datos (min)",
         "Con datos de órdenes más viejos que esto la recomendación es esperar (WAIT).", 30.0,
     ),
+
+    # --- Arbitraje entre hubs ---
+    SettingDef(
+        "arb_max_daily_volume_share", "Arbitraje", "Tope de unidades con orden de venta (% del volumen diario)",
+        "En el modo Instantáneo / Orden de venta, las unidades no superan esta fracción del volumen diario real del "
+        "ítem en el mercado de destino (0.25 = 25 %).", 0.25,
+    ),
+    SettingDef(
+        "arb_reference_capital", "Arbitraje", "Capital de referencia del arbitraje (ISK)",
+        "Capital con el que el job precalcula los candidatos guardados; la API recalcula con el capital de cada "
+        "jugador.", 1_000_000_000.0,
+    ),
+    SettingDef(
+        "arb_max_price_vs_avg", "Arbitraje", "Aviso de precio sobre el promedio de 7 días (veces)",
+        "Métrica informativa: se marcan las oportunidades cuyo precio de venta u objetivo supera este múltiplo del "
+        "precio medio de 7 días en el destino (1.5 = 50 % por encima). No las oculta salvo que el jugador lo pida.", 1.5,
+    ),
 ]
 
 SETTINGS_BY_KEY: dict[str, SettingDef] = {s.key: s for s in SETTINGS}
 
 # Parámetros que nunca pueden apagarse en 0 — el resto
 # solo se valida como >= 0.
-STRICTLY_POSITIVE_KEYS = {"min_daily_order_count_7d", "sales_tax_factor", "buy_fee_factor"}
+STRICTLY_POSITIVE_KEYS = {"min_daily_order_count_7d", "sales_tax_factor", "buy_fee_factor", "arb_reference_capital",
+                         "arb_max_price_vs_avg"}

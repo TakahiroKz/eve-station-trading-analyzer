@@ -43,6 +43,7 @@ from analytics.scoring import ScoreInputs
 from analytics.trend import TrendConfig, compute_price_trends
 from analytics.trend_alerts import TrendAlertState, advance
 from ingestion.esi_client import DEFAULT_BASE_URL, EsiClient
+from scheduler.arbitrage_job import STATION_BY_MARKET, run_arbitrage, station_orders
 from ingestion.markets import Market, UnknownMarketError, list_markets
 from ingestion.wallet import get_current_wallet_balance
 from reporting.excel_writer import EveCalculatorRegistro
@@ -116,10 +117,12 @@ def snapshot_retention_hours() -> float:
     return DEFAULT_SNAPSHOT_RETENTION_HOURS
 
 
-def ingest_orders(client: EsiClient, region_id: int, db_path: str, market_id: str = DEFAULT_MARKET) -> list[int]:
+def ingest_orders(client: EsiClient, region_id: int, db_path: str, market_id: str = DEFAULT_MARKET,
+                  station_sink: dict | None = None) -> list[int]:
     """Parte rápida de la ingesta: tipos activos, libro de órdenes de la región y snapshots.
     Los nombres solo se piden para los tipos que todavía no están en `item_type` (o quedaron con
-    el nombre provisional `type_N`): ya no se resuelven los ~19.500 en cada ciclo."""
+    el nombre provisional `type_N`): ya no se resuelven los ~19.500 en cada ciclo.
+    Con `station_sink`, además separa ahí las órdenes de la estación del hub (para arbitrage_job)."""
     conn = get_connection(db_path)
     captured_at = datetime.now(timezone.utc).isoformat()
 
@@ -128,6 +131,10 @@ def ingest_orders(client: EsiClient, region_id: int, db_path: str, market_id: st
         logger.info("Tipos activos en la región %s: %d", region_id, len(type_ids))
 
         orders = client.get_orders(region_id)
+        if station_sink is not None:
+            picked = station_orders(orders, market_id)
+            if picked is not None:
+                station_sink[picked[0]] = picked[1]
         orders_by_type = build_orders_by_type(orders)
 
         known_names = {
@@ -299,13 +306,45 @@ def ingest_history(client: EsiClient, region_id: int, db_path: str, type_ids: li
 
 
 def ingest(client: EsiClient, region_id: int, db_path: str, backfill: bool, max_workers: int = 20,
-           market_id: str = DEFAULT_MARKET, history_days: int | None = None) -> list[int]:
+           market_id: str = DEFAULT_MARKET, history_days: int | None = None,
+           station_sink: dict | None = None) -> list[int]:
     """Ingesta completa (órdenes + histórico): lo que corre sin flags."""
-    type_ids = ingest_orders(client, region_id, db_path, market_id=market_id)
+    type_ids = ingest_orders(client, region_id, db_path, market_id=market_id, station_sink=station_sink)
     ingest_history(client, region_id, db_path, type_ids, backfill=backfill, max_workers=max_workers,
                    market_id=market_id, history_days=history_days)
     logger.info("Ingesta completada para %d tipos", len(type_ids))
     return type_ids
+
+
+PACKAGED_VOLUME_BATCH = 1500   # llamadas a /universe/types por ciclo para rellenar item_volume (sin endpoint bulk)
+
+
+def ingest_packaged_volumes(client: EsiClient, db_path: str, type_ids: set[int], max_workers: int = 20,
+                            batch: int = PACKAGED_VOLUME_BATCH) -> int:
+    """Rellena item_volume (m³ empaquetados) para los ítems que aún no lo tienen, por lotes: la primera vez son
+    ~20.000 ítems; después solo los nuevos. Un fallo de la ESI deja el ítem para el próximo ciclo."""
+    conn = get_connection(db_path)
+    try:
+        known = {r[0] for r in conn.execute("SELECT type_id FROM item_volume")}
+        missing = sorted(t for t in type_ids if t not in known)[:batch]
+        if not missing:
+            return 0
+        fetched_at = datetime.now(timezone.utc).isoformat()
+        rows = []
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {pool.submit(client.get_type_packaged_volume, t): t for t in missing}
+            for future in as_completed(futures):
+                try:
+                    rows.append((futures[future], future.result(), fetched_at))
+                except Exception:
+                    logger.warning("Sin volumen empaquetado para type_id=%s; se reintenta en otro ciclo", futures[future])
+        conn.executemany("INSERT OR REPLACE INTO item_volume (type_id, packaged_volume, fetched_at) VALUES (?, ?, ?)",
+                         rows)
+        conn.commit()
+        logger.info("Volumen empaquetado: %d ítems nuevos (%d pendientes)", len(rows), len(type_ids) - len(known) - len(rows))
+        return len(rows)
+    finally:
+        conn.close()
 
 
 def ingest_categories(client: EsiClient, db_path: str, type_ids: list[int], max_workers: int = 20) -> None:
@@ -685,7 +724,8 @@ def retire_unevaluated(conn, market_id: str, evaluated: set[int], snapshots: dic
     return changed
 
 
-def _run_market(client: EsiClient, market: Market, db_path: str, excel_path: str, args, max_workers: int) -> None:
+def _run_market(client: EsiClient, market: Market, db_path: str, excel_path: str, args, max_workers: int,
+                station_sink: dict | None = None) -> None:
     """Un mercado completo según el modo pedido (ver main)."""
     market_id, region_id = market.market_id, market.region_id
     if args.history_only:
@@ -714,10 +754,10 @@ def _run_market(client: EsiClient, market: Market, db_path: str, excel_path: str
         finally:
             conn.close()
     elif args.prices_only:
-        type_ids = ingest_orders(client, region_id, db_path, market_id=market_id)
+        type_ids = ingest_orders(client, region_id, db_path, market_id=market_id, station_sink=station_sink)
     else:
         type_ids = ingest(client, region_id, db_path, backfill=args.backfill, max_workers=max_workers,
-                          market_id=market_id, history_days=args.history_days)
+                          market_id=market_id, history_days=args.history_days, station_sink=station_sink)
 
     ingest_categories(client, db_path, type_ids, max_workers=max_workers)
     screen_opportunities(db_path, excel_path, args.volumen_deseado_fallback, market_id=market_id)
@@ -802,16 +842,31 @@ def main() -> int:
 
     start = time.time()
     failed: list[str] = []
+    # Órdenes de la estación de cada hub, separadas de la descarga de la región (solo con órdenes frescas).
+    station_sink: dict | None = None if (args.history_only or args.rescreen_only) else {}
     with EsiClient(base_url=base_url, user_agent=user_agent) as client:
         for market in markets:
             market_start = time.time()
             try:
-                _run_market(client, market, db_path, excel_path, args, max_workers)
+                _run_market(client, market, db_path, excel_path, args, max_workers, station_sink)
                 logger.info("Mercado %s completo en %.1fs", market.market_id, time.time() - market_start)
             except Exception:
                 # Un mercado que falla (ESI, datos) no debe dejar sin actualizar a los demás.
                 logger.exception("Fallo en el mercado %s; se sigue con los demás", market.market_id)
                 failed.append(market.market_id)
+                if station_sink is not None:
+                    station_sink.pop(STATION_BY_MARKET.get(market.market_id), None)
+        if station_sink:
+            try:
+                ingest_packaged_volumes(client, db_path, {o.type_id for orders in station_sink.values() for o in orders},
+                                        max_workers=max_workers)
+            except Exception:
+                logger.exception("Fallo al rellenar volúmenes empaquetados; el arbitraje sigue sin ellos")
+            try:
+                run_arbitrage(db_path, station_sink)
+            except Exception:
+                # El arbitraje es un módulo aparte: su fallo no marca el ciclo de precios como fallido.
+                logger.exception("Fallo en arbitrage_job")
 
     if args.history_only:
         logger.info("Histórico completo en %.1fs", time.time() - start)

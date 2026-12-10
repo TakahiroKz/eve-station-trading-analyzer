@@ -275,6 +275,40 @@ export interface Wallet {
   wallet_balance: number | null;
 }
 
+// ---- Arbitrage Trading (/api/arbitrage) ----
+export type ArbMode = "instant_instant" | "instant_order";
+export interface ArbRow {
+  mode: ArbMode; type_id: number; name: string; category_id: number | null; category_name: string | null;
+  from: string; to: string; units: number; avg_buy: number; avg_sell: number; investment: number; taxes: number;
+  net_profit: number; roi: number; volume_m3: number | null; isk_per_m3: number | null; est_days_to_sell: number | null;
+  dest_avg_price_7d: number | null; price_vs_avg: number | null; above_avg_cap: boolean;
+  computed_at: string;
+}
+export interface ArbFees { sales_tax: number; broker_fee: Record<string, number> }
+export interface ArbPage {
+  items: ArbRow[]; total: number; limit: number; offset: number; capital: number; fees: ArbFees; computed_at: string | null;
+  max_price_vs_avg: number;
+}
+export interface ArbTranche { units: number; buy_price: number; sell_price: number; investment: number; taxes: number; profit: number }
+export interface ArbDetail extends ArbRow { tranches: ArbTranche[] }
+/** Thrown when an anonymous visitor has not given their skills yet (the API answers 422 "skills_required"). */
+export class SkillsRequired extends Error {}
+
+async function getArb<T>(path: string): Promise<T> {
+  const res = await fetch(`/api${path}`);
+  if (res.status === 422) {
+    const body = await res.json().catch(() => ({}));
+    if (body.detail === "skills_required") throw new SkillsRequired();
+  }
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText} en ${path}`);
+  return res.json() as Promise<T>;
+}
+
+export const arbitrageApi = {
+  list: (params: URLSearchParams) => getArb<ArbPage>(`/arbitrage?${params}`),
+  detail: (typeId: number, params: URLSearchParams) => getArb<ArbDetail>(`/arbitrage/${typeId}?${params}`),
+};
+
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`/api${path}`);
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} en ${path}`);
