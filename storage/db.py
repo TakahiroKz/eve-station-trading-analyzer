@@ -109,6 +109,11 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
                                  ("lowsec_systems", "INTEGER"), ("profit_per_jump", "REAL")):
             if not _column_exists(conn, "arbitrage_opportunities", column):
                 conn.execute(f"ALTER TABLE arbitrage_opportunities ADD COLUMN {column} {sql_type}")
+    # Disponibilidad de estructuras (fase 2): la tabla de estaciones existe en producción desde el PR #117.
+    if _table_sql(conn, "arbitrage_stations") is not None:
+        for column in ("unavailable_since", "unavailable_reason"):
+            if not _column_exists(conn, "arbitrage_stations", column):
+                conn.execute(f"ALTER TABLE arbitrage_stations ADD COLUMN {column} TEXT")
 
     conn.commit()
 

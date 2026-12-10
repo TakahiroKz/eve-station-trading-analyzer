@@ -43,7 +43,7 @@ from analytics.scoring import ScoreInputs
 from analytics.trend import TrendConfig, compute_price_trends
 from analytics.trend_alerts import TrendAlertState, advance
 from ingestion.esi_client import DEFAULT_BASE_URL, EsiClient
-from scheduler.arbitrage_job import StationSink, build_station_sink, run_arbitrage
+from scheduler.arbitrage_job import StationSink, build_station_sink, collect_structures, run_arbitrage
 from ingestion.markets import Market, UnknownMarketError, list_markets
 from ingestion.wallet import get_current_wallet_balance
 from reporting.excel_writer import EveCalculatorRegistro
@@ -841,7 +841,7 @@ def main() -> int:
     start = time.time()
     failed: list[str] = []
     # Órdenes de las estaciones de arbitraje (tabla arbitrage_stations), separadas de la descarga de su región (solo con
-    # órdenes frescas). Las estaciones de regiones que no se descargan y las estructuras se omiten y quedan en el log.
+    # órdenes frescas). Las estructuras se piden aparte con el token del personaje de servicio (collect_structures).
     station_sink: StationSink | None = None
     if not (args.history_only or args.rescreen_only):
         try:
@@ -860,6 +860,11 @@ def main() -> int:
                 failed.append(market.market_id)
                 if station_sink is not None:
                     station_sink.drop(market.market_id)
+        if station_sink is not None and station_sink.structures:
+            try:
+                collect_structures(client, db_path, station_sink)
+            except Exception:
+                logger.exception("Fallo al leer el mercado de las estructuras; el arbitraje sigue sin ellas")
         if station_sink is not None and station_sink.orders:
             try:
                 ingest_packaged_volumes(client, db_path,
