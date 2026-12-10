@@ -26,6 +26,7 @@ export const de: Messages = {
   "tab.POTENCIAL_SIN_ORDENES": "Ohne Orders",
   "tab.EN_OBSERVACION": "In Beobachtung",
   "tab.DESCARTADO": "Verworfen",
+  "tab.ALL": "Alle",
 
   "sort.volumen_diario_real": "Tagesvolumen",
   "sort.roi": "ROI",

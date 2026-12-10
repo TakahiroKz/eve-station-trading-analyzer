@@ -26,6 +26,7 @@ export const es: Messages = {
   "tab.POTENCIAL_SIN_ORDENES": "Sin órdenes",
   "tab.EN_OBSERVACION": "En observación",
   "tab.DESCARTADO": "Descartado",
+  "tab.ALL": "Todos",
 
   "sort.volumen_diario_real": "Volumen diario",
   "sort.roi": "ROI",

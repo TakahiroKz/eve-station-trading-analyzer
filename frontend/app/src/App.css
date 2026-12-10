@@ -1581,6 +1581,24 @@
   .data-header .col-num { font-size: 0.68rem; }
 }
 
+/* ---- Clasificación de cada fila en la pestaña «Todos» ---- */
+.status-chip {
+  display: inline-block;
+  width: fit-content;
+  margin: 2px 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--line);
+  color: var(--ink-dim);
+}
+.status-chip.status-POTENCIAL { color: var(--positive); background: var(--positive-soft); border-color: rgba(61, 220, 132, 0.3); }
+.status-chip.status-POTENCIAL_SIN_ORDENES { color: var(--accent-cyan); background: rgba(63, 208, 255, 0.12); border-color: rgba(63, 208, 255, 0.3); }
+.status-chip.status-EN_OBSERVACION { color: var(--warning); background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.3); }
+.status-chip.status-DESCARTADO { color: var(--ink-faint); }
+
 /* ---- Puntaje de oportunidad (0-100) ---- */
 .score-chip {
   display: inline-block;
