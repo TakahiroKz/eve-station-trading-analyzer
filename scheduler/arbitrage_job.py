@@ -27,6 +27,7 @@ from analytics.arbitrage import (
     MODE_INSTANT, MODE_ORDER, Order, match_instant, match_order, max_order_units, undercut_price,
 )
 from finance.arbitrage_fees import ArbitrageFees, lowest_fees
+from ingestion.arbitrage_routes import load_routes
 from ingestion.service_character import ServiceCharacterError, access_token
 from ingestion.structure_markets import (
     ErrorBudget,
@@ -296,6 +297,8 @@ def run_arbitrage(db_path: str, collected: dict[int, list[HubOrder]], now: datet
         daily = _daily_volumes(conn, computed)
         avg_prices = _avg_prices_7d(conn, computed)
         books = build_books({s: collected[s] for s in stations})
+        system_of = {s.station_id: s.system_id for s in enabled}
+        routes = load_routes(conn)
         fees = lowest_fees(stations, broker_overrides(enabled))
         candidates, useful = find_candidates(books, fees, capital, daily, share, pairs(enabled, stations))
 
@@ -315,9 +318,11 @@ def run_arbitrage(db_path: str, collected: dict[int, list[HubOrder]], now: datet
         conn.executemany(
             "INSERT INTO arbitrage_opportunities (mode, origin_station_id, dest_station_id, type_id, capital, units, "
             "avg_buy, avg_sell_or_target, investment, taxes, net_profit, roi, volume_m3, isk_per_m3, "
-            "est_days_to_sell, dest_daily_volume, dest_avg_price_7d, shipping_cost, computed_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
-            [_row(c, capital, volumes_m3.get(c.type_id), avg_prices.get((c.dest, c.type_id)), computed_at)
+            "est_days_to_sell, dest_daily_volume, dest_avg_price_7d, shipping_cost, jumps, route_all_highsec, lowsec_systems, "
+            "profit_per_jump, computed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
+            [_row(c, capital, volumes_m3.get(c.type_id), avg_prices.get((c.dest, c.type_id)), computed_at,
+                  routes.get((system_of.get(c.origin), system_of.get(c.dest))))
              for c in candidates])
         conn.commit()
     finally:
@@ -340,11 +345,16 @@ def _drop_disabled(conn, enabled_ids: list[int]) -> None:
                  f"OR dest_station_id NOT IN ({marks})", enabled_ids + enabled_ids)
 
 
-def _row(c: Candidate, capital: float, packaged_volume: float | None, avg_price: float | None, computed_at: str) -> tuple:
+def _row(c: Candidate, capital: float, packaged_volume: float | None, avg_price: float | None, computed_at: str,
+         route: tuple[int, int] | None = None) -> tuple:
     r = c.result
+    jumps, lowsec = route if route is not None else (None, None)
+    highsec = None if lowsec is None else int(lowsec == 0)
+    per_jump = r.net_profit / jumps if jumps else None      # mismo sistema (0 saltos) o sin ruta: vacío
     volume_m3 = r.units * packaged_volume if packaged_volume else None
     isk_per_m3 = r.net_profit / volume_m3 if volume_m3 else None
     days = r.units / c.dest_daily_volume if c.mode == MODE_ORDER and c.dest_daily_volume else None
     sell = c.target if c.mode == MODE_ORDER else r.avg_sell
     return (c.mode, c.origin, c.dest, c.type_id, capital, r.units, r.avg_buy, sell, r.investment, r.taxes,
-            r.net_profit, round(r.roi, 6), volume_m3, isk_per_m3, days, c.dest_daily_volume, avg_price, computed_at)
+            r.net_profit, round(r.roi, 6), volume_m3, isk_per_m3, days, c.dest_daily_volume, avg_price,
+            jumps, highsec, lowsec, per_jump, computed_at)

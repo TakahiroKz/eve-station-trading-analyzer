@@ -306,13 +306,34 @@ CREATE TABLE IF NOT EXISTS arbitrage_opportunities (
     dest_daily_volume   REAL,
     dest_avg_price_7d   REAL,   -- precio medio ponderado de 7 días en el destino (métrica informativa, no filtra)
     shipping_cost       REAL,
-    -- Ruta (fase futura con ESI /route?flag=secure): vacías en el MVP. Bases anteriores: ver _migrate_schema.
+    -- Ruta segura (ESI /route?flag=secure, tabla arbitrage_route): vacías si aún no hay ruta para el par.
+    -- lowsec_systems cuenta los sistemas de la ruta por debajo de highsec (low y null). Bases anteriores: ver _migrate_schema.
     jumps               INTEGER,
     route_all_highsec   INTEGER CHECK (route_all_highsec IS NULL OR route_all_highsec IN (0, 1)),
     lowsec_systems      INTEGER,
     profit_per_jump     REAL,
     computed_at         TEXT NOT NULL,
     PRIMARY KEY (mode, origin_station_id, dest_station_id, type_id)
+);
+
+-- Rutas seguras entre los sistemas de las estaciones de arbitraje (ingestion/arbitrage_routes.py), renovadas cada
+-- 7 días. systems: JSON con los sistemas de la ruta, origen y destino incluidos; jumps = len(systems) - 1.
+CREATE TABLE IF NOT EXISTS arbitrage_route (
+    origin_system_id    INTEGER NOT NULL,
+    dest_system_id      INTEGER NOT NULL,
+    systems             TEXT NOT NULL,
+    jumps               INTEGER NOT NULL,
+    lowsec_systems      INTEGER NOT NULL,
+    computed_at         TEXT NOT NULL,
+    PRIMARY KEY (origin_system_id, dest_system_id)
+);
+
+-- Seguridad de los sistemas que aparecen en esas rutas (ESI /universe/systems): no cambia, se pide una vez.
+CREATE TABLE IF NOT EXISTS solar_system (
+    system_id           INTEGER PRIMARY KEY,
+    name                TEXT NOT NULL,
+    security            REAL NOT NULL,
+    fetched_at          TEXT NOT NULL
 );
 
 -- Las claves primarias de market_history, market_snapshot e item_status ya cubren (market_id, type_id, ...).

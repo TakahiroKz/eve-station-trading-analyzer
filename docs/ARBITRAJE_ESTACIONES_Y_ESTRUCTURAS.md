@@ -2,7 +2,7 @@
 
 **Estado (2026-12-10):** fase 1 (tabla, pares por rol, broker fee por estación, columnas de ruta,
 `GET /api/arbitrage/stations`, filtros del front) y **fase 2 (estructuras con el personaje de servicio) implementadas**.
-Sin implementar: el cálculo de rutas (las columnas siguen vacías). El requerimiento del dueño se copia tal cual.
+**Rutas implementadas** (ver «Rutas» al final). El requerimiento del dueño se copia tal cual.
 
 ---
 
@@ -154,3 +154,20 @@ def fetch_structure_orders(client: EsiClient, structure_id: int, token: str) -> 
   viable, pero el cálculo de la API para el modo B (1,2–1,5 s con 5 hubs) crecería en la misma proporción.
 - Memoria de la API: ~28 MB por ciclo (libro + candidatos) más la caché de resultados, limitada a 100k filas
   (≈ 100 MB) en `RESULT_CACHE_MAX_ROWS`.
+
+## Rutas (implementado)
+
+| Pieza | Dónde |
+|---|---|
+| Ruta segura por par de sistemas: `GET /route/{origen}/{destino}/?flag=secure` (autopiloto «Más segura») | `ingestion/arbitrage_routes.py` |
+| Caché `arbitrage_route` (sistemas, saltos, sistemas fuera de highsec), renovada cada 7 días; `solar_system` con la seguridad de cada sistema (se pide una vez) | `storage/schema.sql` |
+| `refresh_routes` en cada ciclo, antes de `run_arbitrage`: solo llama a la ESI si falta o caducó una ruta (20 rutas y 70 sistemas entre los 5 hubs: ~10 s la primera vez) | `scheduler/run.py` |
+| Columnas `jumps`, `route_all_highsec`, `lowsec_systems`, `profit_per_jump` rellenadas al guardar cada candidato | `scheduler/arbitrage_job.py` |
+| API: `sort=jumps` / `sort=profit_per_jump` y filtro `highsec_only=true`; front: columnas Saltos e ISK/salto (⚠ si la ruta cruza low/null) y casilla «Solo rutas completamente en highsec» | `backend/api/arbitrage.py`, `ArbitragePage.tsx` |
+
+Detalles:
+- Highsec = seguridad ≥ 0.45 (EVE la muestra redondeada: 0.45 se ve como 0.5). `lowsec_systems` cuenta low **y** null.
+- Estaciones en el mismo sistema: 0 saltos, sin llamada a la ESI; `profit_per_jump` queda vacío.
+- Una ruta que falla conserva la anterior y se reintenta el ciclo siguiente; sin ruta, las columnas quedan vacías y el filtro highsec deja fuera ese par.
+- Entre los 5 hubs NPC ninguna ruta segura cruza lowsec hoy (Jita → Amarr: 45 saltos). El aviso importa para estructuras o estaciones fuera de highsec.
+- `shipping_cost` sigue sin lógica.

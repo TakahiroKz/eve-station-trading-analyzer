@@ -43,6 +43,7 @@ from analytics.scoring import ScoreInputs
 from analytics.trend import TrendConfig, compute_price_trends
 from analytics.trend_alerts import TrendAlertState, advance
 from ingestion.esi_client import DEFAULT_BASE_URL, EsiClient
+from ingestion.arbitrage_routes import refresh_routes
 from scheduler.arbitrage_job import StationSink, build_station_sink, collect_structures, run_arbitrage
 from ingestion.markets import Market, UnknownMarketError, list_markets
 from ingestion.wallet import get_current_wallet_balance
@@ -872,6 +873,10 @@ def main() -> int:
                                         max_workers=max_workers)
             except Exception:
                 logger.exception("Fallo al rellenar volúmenes empaquetados; el arbitraje sigue sin ellos")
+            try:
+                refresh_routes(client, db_path)           # solo llama a la ESI si falta o caducó alguna ruta
+            except Exception:
+                logger.exception("Fallo al calcular las rutas del arbitraje; se usan las guardadas")
             try:
                 run_arbitrage(db_path, station_sink.orders)
             except Exception:

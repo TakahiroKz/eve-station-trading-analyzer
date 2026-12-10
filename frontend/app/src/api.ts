@@ -282,6 +282,8 @@ export interface ArbRow {
   from: string; to: string; units: number; avg_buy: number; avg_sell: number; investment: number; taxes: number;
   net_profit: number; roi: number; volume_m3: number | null; isk_per_m3: number | null; est_days_to_sell: number | null;
   dest_avg_price_7d: number | null; price_vs_avg: number | null; above_avg_cap: boolean;
+  // Ruta más segura (ESI /route?flag=secure); null mientras el par no tenga ruta calculada.
+  jumps: number | null; route_all_highsec: boolean | null; lowsec_systems: number | null; profit_per_jump: number | null;
   computed_at: string;
 }
 export interface ArbFees { sales_tax: number; broker_fee: Record<string, number> }
