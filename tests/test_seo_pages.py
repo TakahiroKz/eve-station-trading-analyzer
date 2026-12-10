@@ -28,13 +28,13 @@ def test_item_page_renders_content_in_the_raw_html(client):
     assert response.headers["cache-control"] == "public, max-age=3600"
 
 
-def test_non_indexable_status_is_noindex(client):
+def test_a_discarded_item_is_still_indexable(client):
     http, db_path = client
     seed_item(db_path, 35, "Pyerite", "DESCARTADO")
 
     page = http.get("/items/35-pyerite").text
 
-    assert '<meta name="robots" content="noindex, follow">' in page
+    assert '<meta name="robots" content="index, follow">' in page
 
 
 def _set_trades(db_path, type_id, trades, best_buy=4.0):
@@ -49,22 +49,21 @@ def _robots(http, path):
     return re.search(r'<meta name="robots" content="([^"]+)">', http.get(path).text).group(1)
 
 
-def test_a_liquid_item_stays_indexable_whatever_its_status(client):
-    from backend.api.pages import INDEXABLE_MIN_TRADES
+def test_every_item_page_is_indexable_whatever_its_status_liquidity_or_price(client):
+    # Robots must not follow anything that changes every cycle: Google dropped the best-ranked
+    # pages after crawling them during short noindex windows (Nov 2026).
     http, db_path = client
     seed_item(db_path, 35, "Pyerite", "DESCARTADO")
     seed_item(db_path, 36, "Mexallon", "EN_OBSERVACION")
     seed_item(db_path, 37, "Isogen", "DESCARTADO")
     seed_item(db_path, 38, "Nocxium", "DESCARTADO")
-    _set_trades(db_path, 35, INDEXABLE_MIN_TRADES)
-    _set_trades(db_path, 36, 800)
-    _set_trades(db_path, 37, INDEXABLE_MIN_TRADES - 0.1)
-    _set_trades(db_path, 38, 800, best_buy=0)   # no buy order: no price to show
+    _set_trades(db_path, 35, 800)
+    _set_trades(db_path, 36, 0)
+    _set_trades(db_path, 37, 0.5)
+    _set_trades(db_path, 38, 0, best_buy=0)   # no buy order: no price to show
 
-    assert _robots(http, "/items/35-pyerite") == "index, follow"
-    assert _robots(http, "/items/36-mexallon") == "index, follow"
-    assert _robots(http, "/items/37-isogen") == "noindex, follow"
-    assert _robots(http, "/items/38-nocxium") == "noindex, follow"
+    for path in ("/items/35-pyerite", "/items/36-mexallon", "/items/37-isogen", "/items/38-nocxium"):
+        assert _robots(http, path) == "index, follow", path
 
 
 def test_wrong_slug_redirects_to_the_canonical_url(client):
@@ -110,7 +109,7 @@ def test_items_index_lists_only_indexable_items_grouped_by_category(client):
     assert "Material · 2" in page
 
 
-def test_sitemap_contains_home_hub_and_only_indexable_items(client):
+def test_sitemap_contains_home_hub_and_every_item(client):
     http, db_path = client
     seed_item(db_path, 34, "Tritanium", "POTENCIAL")
     seed_item(db_path, 36, "Mexallon", "DESCARTADO")
@@ -123,7 +122,7 @@ def test_sitemap_contains_home_hub_and_only_indexable_items(client):
     assert "<loc>https://evemarket-analyzer.online/</loc>" in xml
     assert "<loc>https://evemarket-analyzer.online/items</loc>" in xml
     assert "<loc>https://evemarket-analyzer.online/items/34-tritanium</loc>" in xml
-    assert "mexallon" not in xml
+    assert "<loc>https://evemarket-analyzer.online/items/36-mexallon</loc>" in xml
     assert 'hreflang="de" href="https://evemarket-analyzer.online/de/"' in xml
     assert '<loc>https://evemarket-analyzer.online/de/</loc>' in xml
     assert '?lang=' not in xml
