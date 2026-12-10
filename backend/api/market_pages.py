@@ -3,10 +3,11 @@
 La PWA elige el mercado con `?market=` (una vista de la SPA que los buscadores no tratan como una
 página). Estas rutas dan a cada hub una URL propia, con contenido real en el HTML crudo: cifras
 del mercado (ítems por estado, hora de actualización) y los 10 ítems más operados entre los
-candidatos. Mismo criterio que `pages.py`: solo cuentan los estados indexables, y un mercado sin
-candidatos o con datos viejos se sirve `noindex` para no publicar contenido vacío o desactualizado.
+candidatos. Mismo criterio que `pages.py`: cada portada de un mercado activo se sirve siempre con
+`index` y va al sitemap, aunque no tenga candidatos o sus datos se hayan atrasado por una caída del motor.
+Un `noindex` que depende de algo que cambia cada ciclo hace que Google rastree la página justo en ese
+momento y la saque del índice (Search Console, noviembre de 2026). Un mercado desactivado es 404.
 """
-from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
@@ -26,7 +27,6 @@ REGION_NAMES = {
     "jita": "The Forge", "amarr": "Domain", "dodixie": "Sinq Laison", "rens": "Heimatar", "hek": "Metropolis",
 }
 TOP_LIMIT = 10
-MAX_AGE = timedelta(hours=1)  # más viejo que esto, la portada del mercado no se indexa
 
 # Textos por idioma. Los marcadores {market}, {region} y {n} se rellenan en `_texts`.
 T = {
@@ -173,17 +173,15 @@ def _render(lang: str, slug: str) -> HTMLResponse:
     region = REGION_NAMES.get(slug, name)
     candidates = sum(counts.get(status, 0) for status in INDEXABLE_STATUSES)
     updated = _parse_ts(latest)
-    fresh = updated is not None and datetime.now(timezone.utc) - updated <= MAX_AGE
-    robots = "index, follow" if candidates > 0 and fresh else "noindex, follow"
 
     def fill(template: str) -> str:
         return template.format(market=name, region=region, n=f"{candidates:,}", limit=TOP_LIMIT)
 
     table_rows = "".join(
         "<tr><td>"
-        # The item page (all hubs) exists and is indexable only for items that are candidates in Jita.
+        # Item pages (all hubs) exist for every item with a row in Jita, and all of them are indexable.
         + (f'<a href="{_e(item_path(r["type_id"], r["name"]))}">{_e(r["name"])}</a>'
-           if r["jita_status"] in INDEXABLE_STATUSES else _e(r["name"]))
+           if r["jita_status"] is not None else _e(r["name"]))
         + f'</td><td class="num pos">{_pct(r["roi"])}</td><td class="num">{_isk(r["best_buy"])}</td>'
         f'<td class="num">{_isk(r["best_sell"])}</td>'
         f'<td class="num">{r["avg_daily_order_count_7d"]:,.0f}</td></tr>'
@@ -218,27 +216,25 @@ def _render(lang: str, slug: str) -> HTMLResponse:
     title, description = fill(text["title"]), fill(text["desc"])
     ld = _json_ld(title, path, [(text["crumb"], home), (name, path)], f"{name} ({region})", lang)
     return _html(_page(
-        title, description, path, body, robots, ld, lang=lang, chrome=text["chrome"],
+        title, description, path, body, "index, follow", ld, lang=lang, chrome=text["chrome"],
         head_extra=_alternates(slug), home_href=home,
     ))
 
 
 def sitemap_market_urls(url, lastmod) -> list[str]:
-    """Entradas del sitemap: cada portada de mercado activo con datos, en los 5 idiomas."""
+    """Entradas del sitemap: cada portada de mercado activo, en los 5 idiomas."""
     conn = _db()
     try:
         rows = conn.execute(
-            "SELECT m.market_id, MAX(s.last_evaluated_at) AS latest, "
-            f"SUM(s.status IN ({_STATUS_PLACEHOLDERS})) AS candidates "
-            "FROM market m JOIN item_status s ON s.market_id = m.market_id "
-            "WHERE m.enabled = 1 GROUP BY m.market_id ORDER BY m.sort_order",
-            INDEXABLE_STATUSES,
+            "SELECT m.market_id, MAX(s.last_evaluated_at) AS latest "
+            "FROM market m LEFT JOIN item_status s ON s.market_id = m.market_id "
+            "WHERE m.enabled = 1 GROUP BY m.market_id ORDER BY m.sort_order, m.market_id",
         ).fetchall()
     finally:
         conn.close()
     entries = []
     for row in rows:
-        if not row["candidates"] or row["market_id"] not in MARKET_SLUGS:
+        if row["market_id"] not in MARKET_SLUGS:
             continue
         alternates = "".join(
             f'<xhtml:link rel="alternate" hreflang="{lang}" href="{BASE_URL}{market_path(lang, row["market_id"])}"/>'

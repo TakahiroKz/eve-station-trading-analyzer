@@ -165,7 +165,7 @@ Rutas privadas del dueño, detrás de Cloudflare Access (`/api/private/*`): wall
 ejecuciones, ajustes de los motores, abrir un ítem en el cliente del juego, métricas de uso.
 
 Páginas HTML generadas en el servidor para buscadores: `/items/{id}-{slug}` (una por ítem, todas
-indexables), `/items`, portadas por mercado (`/jita/`, `/es/jita/`…), `/privacy`, `/sitemap.xml`,
+indexables), `/items`, portadas por mercado (`/jita/`, `/es/jita/`…, todas indexables), `/privacy`, `/sitemap.xml`,
 `robots.txt`, `llms.txt` y el archivo de clave de IndexNow.
 
 ## 9. Seguridad
