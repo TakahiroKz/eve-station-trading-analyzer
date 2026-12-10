@@ -27,12 +27,6 @@ def test_the_frontend_path_matches_the_backend():
     assert item_path(34, "Tritanium") == "/items/34-tritanium"
 
 
-def test_only_indexable_statuses_are_followed():
-    from backend.api.pages import INDEXABLE_STATUSES
-    statuses = set(re.search(r"const INDEXABLE = new Set\(\[(.+?)\]\)", TS).group(1).replace('"', "").split(", "))
-    assert statuses == set(INDEXABLE_STATUSES)
-
-
-def test_the_frontend_trade_threshold_matches_the_backend():
-    from backend.api.pages import INDEXABLE_MIN_TRADES
-    assert float(re.search(r"const INDEXABLE_MIN_TRADES = ([\d.]+);", TS).group(1)) == INDEXABLE_MIN_TRADES
+def test_item_links_are_always_followed():
+    # Every item page is indexable, so no link to one carries rel="nofollow".
+    assert "nofollow" not in TS

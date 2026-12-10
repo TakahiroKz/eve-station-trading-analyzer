@@ -24,11 +24,11 @@ router = APIRouter()
 BASE_URL = f"https://{CANONICAL_HOST}"
 INDEXABLE_STATUSES = ("POTENCIAL", "POTENCIAL_SIN_ORDENES")
 _STATUS_PLACEHOLDERS = ",".join("?" * len(INDEXABLE_STATUSES))
-# An item page is also indexable while the item trades this much in Jita, whatever its status: people
-# search "<item> price", and the page answers that even when the item is not a good opportunity. The
-# status changes every 5 minutes, so a status-only rule kept moving the best-ranked pages in and out
-# of Google's index (Search Console, Nov 2026).
-INDEXABLE_MIN_TRADES = 10.0
+# Every item page is served with `index` and listed in the sitemap, whatever its status, liquidity or
+# price: people search "<item> price" and the page answers that for any item. Robots used to follow
+# the status (and later a trades threshold), which changes every 5 minutes: Google crawled the
+# best-ranked pages while they were `noindex` and dropped them (Search Console, 2026-11-21).
+# INDEXABLE_STATUSES now only picks which items the pages highlight as candidates.
 SITEMAP_LANGS = ("en", "es", "de", "fr", "it")
 PAGE_CACHE = "public, max-age=3600"
 HUB_LIMIT = 2000
@@ -457,11 +457,6 @@ def _hubs_section(name: str, hubs) -> tuple[str, str]:
     return table, sentence
 
 
-def item_indexable(status: str | None, trades: float | None, priced: bool) -> bool:
-    """Whether an item page is served with `index`: a candidate status, or a priced and liquid item."""
-    return status in INDEXABLE_STATUSES or (priced and (trades or 0) >= INDEXABLE_MIN_TRADES)
-
-
 @router.get("/items/{item_ref}", response_class=HTMLResponse, include_in_schema=False)
 def item_page(item_ref: str):
     match = re.match(r"^(\d+)(?:-.*)?$", item_ref)
@@ -490,9 +485,8 @@ def item_page(item_ref: str):
                 "JOIN item_type i ON i.type_id = s.type_id "
                 "JOIN item_category c ON c.type_id = s.type_id "
                 "WHERE s.market_id = ? AND c.category_id = ? AND s.type_id != ? "
-                f"AND s.status IN ({_STATUS_PLACEHOLDERS}) "
-                "ORDER BY s.volumen_diario_real DESC LIMIT ?",
-                (DEFAULT_MARKET, row["category_id"], type_id, *INDEXABLE_STATUSES, RELATED_LIMIT),
+                "ORDER BY s.volumen_diario_real DESC, s.type_id LIMIT ?",
+                (DEFAULT_MARKET, row["category_id"], type_id, RELATED_LIMIT),
             ).fetchall()
         # One row per active hub (the item may have no row in some of them); the join uses the
         # (market_id, type_id) primary key of item_status.
@@ -599,8 +593,7 @@ def item_page(item_ref: str):
         f"{name} — station trading in EVE's trade hubs", canonical_path,
         [("Screener", "/"), ("All items", "/items"), (name, canonical_path)], name,
     )
-    robots = "index, follow" if item_indexable(status, trades, priced) else "noindex, follow"
-    return _html(_page(title, description, canonical_path, body, robots, ld))
+    return _html(_page(title, description, canonical_path, body, "index, follow", ld))
 
 
 _PRIVACY = {
@@ -733,9 +726,8 @@ def sitemap() -> Response:
     try:
         rows = conn.execute(
             "SELECT s.type_id, i.name, s.last_evaluated_at FROM item_status s "
-            "JOIN item_type i ON i.type_id = s.type_id "
-            f"WHERE s.market_id = ? AND s.status IN ({_STATUS_PLACEHOLDERS}) ORDER BY s.type_id",
-            (DEFAULT_MARKET, *INDEXABLE_STATUSES),
+            "JOIN item_type i ON i.type_id = s.type_id WHERE s.market_id = ? ORDER BY s.type_id",
+            (DEFAULT_MARKET,),
         ).fetchall()
         latest = conn.execute(
             "SELECT MAX(last_evaluated_at) FROM item_status WHERE market_id = ?", (DEFAULT_MARKET,),
