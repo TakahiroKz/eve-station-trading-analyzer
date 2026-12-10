@@ -95,6 +95,10 @@ def check_character_orders(client: EsiClient, db_path: str, notify: bool = True)
         seen_order_ids = set()
         events: list = []
 
+        # Primero TODAS las llamadas a la ESI y después las escrituras: con las dos cosas mezcladas, la transacción
+        # se abría en la primera orden y quedaba abierta mientras se pedían los libros de las demás. Con la ESI
+        # lenta eran minutos, y el motor de mercado fallaba con "database is locked".
+        prepared: list[tuple] = []
         for order in orders:
             order_id = order["order_id"]
             seen_order_ids.add(order_id)
@@ -118,9 +122,35 @@ def check_character_orders(client: EsiClient, db_path: str, notify: bool = True)
             # la propia orden ya aparece ahí (ver su docstring) — más confiable que
             # /characters/{id}/orders/, que puede quedar atrás tras un reprice reciente.
             price = position.my_price
-            is_undercut = position.orders_ahead > 0
 
             previous = get_character_order(conn, order_id)
+            # Saldo de la cuenta: solo tiene sentido para ventas (ahí sí entró ISK) —
+            # igual que en el cierre de orden completada, ver más abajo.
+            filled = previous is not None and order["volume_remain"] < previous["volume_remain"]
+            fill_wallet_balance = get_current_wallet_balance() if filled and not is_buy_order else None
+            prepared.append((order, is_buy_order, price, position, previous, fill_wallet_balance))
+
+        closing: list[tuple] = []
+        for order_id in get_active_character_order_ids(conn) - seen_order_ids:
+            previous = get_character_order(conn, order_id)
+            if previous is None:
+                continue
+            final_state = _resolve_closed_order_state(
+                client, character_id, access_token, order_id, previous["volume_remain"],
+            )
+            # Saldo de la cuenta: solo tiene sentido mostrarlo cuando de verdad entró ISK
+            # (una venta que se completó) — para canceladas/expiradas, o para compras, no
+            # hubo movimiento de dinero, así que no vale la pena gastar la llamada a la ESI.
+            wallet_balance = None
+            if final_state == "completada" and not previous["is_buy_order"]:
+                wallet_balance = get_current_wallet_balance()
+            closing.append((order_id, previous, final_state, wallet_balance))
+
+        for order, is_buy_order, price, position, previous, fill_wallet_balance in prepared:
+            order_id = order["order_id"]
+            type_id = order["type_id"]
+            order_region_id = order["region_id"]
+            is_undercut = position.orders_ahead > 0
             previous_orders_ahead = previous["orders_ahead"] if previous else None
             first_seen_at = previous["first_seen_at"] if previous else now
 
@@ -128,9 +158,6 @@ def check_character_orders(client: EsiClient, db_path: str, notify: bool = True)
 
             if previous is not None and order["volume_remain"] < previous["volume_remain"]:
                 filled_units = previous["volume_remain"] - order["volume_remain"]
-                # Saldo de la cuenta: solo tiene sentido para ventas (ahí sí entró ISK) —
-                # igual que en el cierre de orden completada, ver más abajo.
-                fill_wallet_balance = get_current_wallet_balance() if not is_buy_order else None
                 events.append(OrderFilled(
                     _item_name(conn, type_id), side, price, filled_units,
                     order["volume_remain"], fill_wallet_balance,
@@ -164,14 +191,7 @@ def check_character_orders(client: EsiClient, db_path: str, notify: bool = True)
                 "first_seen_at": first_seen_at, "last_seen_at": now,
             })
 
-        closed_order_ids = get_active_character_order_ids(conn) - seen_order_ids
-        for order_id in closed_order_ids:
-            previous = get_character_order(conn, order_id)
-            if previous is None:
-                continue
-            final_state = _resolve_closed_order_state(
-                client, character_id, access_token, order_id, previous["volume_remain"],
-            )
+        for order_id, previous, final_state, wallet_balance in closing:
             item_name = _item_name(conn, previous["type_id"])
             side = "compra" if previous["is_buy_order"] else "venta"
 
@@ -181,13 +201,6 @@ def check_character_orders(client: EsiClient, db_path: str, notify: bool = True)
                 "final_state": final_state, "closed_at": now,
             })
 
-            # Saldo de la cuenta: solo tiene sentido mostrarlo cuando de verdad entró ISK
-            # (una venta que se completó) — para canceladas/expiradas, o para compras, no
-            # hubo movimiento de dinero, así que no vale la pena gastar la llamada a la ESI.
-            wallet_balance = None
-            if final_state == "completada" and not previous["is_buy_order"]:
-                wallet_balance = get_current_wallet_balance()
-
             events.append(OrderClosed(item_name, side, previous["price"], final_state, wallet_balance))
             delete_character_order(conn, order_id)
 
@@ -195,7 +208,7 @@ def check_character_orders(client: EsiClient, db_path: str, notify: bool = True)
         if notify:
             dispatch(events)
         logger.info("Posiciones revisadas: %d activas, %d cerradas esta corrida",
-                    len(seen_order_ids), len(closed_order_ids))
+                    len(seen_order_ids), len(closing))
     finally:
         conn.close()
 
