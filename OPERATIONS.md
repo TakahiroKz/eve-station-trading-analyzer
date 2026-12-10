@@ -1,8 +1,10 @@
 # Operación — EveMarket Screener
 
+Ver también la [guía técnica](docs/GUIA_TECNICA.md) (arquitectura, datos, API, seguridad) y el [índice de la documentación](docs/README.md).
+
 ## Producción: VM de Oracle Cloud (desde 2026-09-22)
 
-La automatización real corre en la VM (`141.148.60.142`, Oracle Free Tier) vía Docker +
+La automatización real corre en la VM (`150.136.227.182`, Oracle Free Tier A1 ARM, desde 2026-11-11; antes `141.148.60.142`) vía Docker +
 cron — ver `CONTRIBUTING.md` para el flujo de CI/CD y `docker-compose.yml` /
 `scripts/setup_cron.sh` para cómo están armados los dos motores ahí. Las tareas de
 Windows (abajo) están **desactivadas** (`Disable-ScheduledTask`, no eliminadas) desde
