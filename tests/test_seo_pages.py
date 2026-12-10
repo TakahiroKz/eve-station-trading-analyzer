@@ -127,6 +127,9 @@ def test_sitemap_contains_home_hub_and_only_indexable_items(client):
     assert 'hreflang="de" href="https://evemarket-analyzer.online/de/"' in xml
     assert '<loc>https://evemarket-analyzer.online/de/</loc>' in xml
     assert '?lang=' not in xml
+    assert '<loc>https://evemarket-analyzer.online/arbitrage/</loc>' in xml
+    assert '<loc>https://evemarket-analyzer.online/fr/arbitrage/</loc>' in xml
+    assert 'hreflang="it" href="https://evemarket-analyzer.online/it/arbitrage/"' in xml
 
 
 def test_sitemap_item_lastmod_is_the_last_status_change_not_the_last_evaluation(client):

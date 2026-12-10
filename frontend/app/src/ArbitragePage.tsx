@@ -1,20 +1,16 @@
-// Arbitrage Trading: buy in one hub station and sell in another. Two modes (instant/instant and instant/sell order),
+// Arbitrage Trading page (/arbitrage/, /es/arbitrage/...): buy in one hub station and sell in another. Two modes (instant/instant and instant/sell order),
 // filters, a sortable paginated table and a per-tranche breakdown. All maths happens on the server; fees come from the
 // signed-in player's profile or, for visitors, from the two skills they type here (remembered in this browser).
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import {
-  arbitrageApi, SkillsRequired, type ArbDetail, type ArbMode, type ArbPage, type ArbRow, type Category,
+  arbitrageApi, SkillsRequired, type ArbDetail, type ArbMode, type ArbPage, type ArbRow, type ArbStation, type Category,
 } from "./api";
 import { CapitalPicker, REFERENCE_CAPITAL } from "./CapitalPicker";
 import type { MessageKey, TFunction } from "./i18n";
 import { useSignedIn } from "./MyFees";
 
-const HUBS = [["jita", "Jita"], ["amarr", "Amarr"], ["dodixie", "Dodixie"], ["rens", "Rens"], ["hek", "Hek"]] as const;
-const HUB_NAME: Record<string, string> = Object.fromEntries(HUBS);
 const PAGE_SIZE = 50;
 const SKILLS_KEY = "arb.skills";
-const HASH = "#arbitrage";
 
 type SortKey = "name" | "units" | "avg_buy" | "avg_sell" | "investment" | "taxes" | "net_profit" | "roi" | "volume_m3"
   | "isk_per_m3" | "est_days_to_sell" | "price_vs_avg";
@@ -32,31 +28,16 @@ function saveSkills(skills: Skills) {
   try { window.localStorage.setItem(SKILLS_KEY, JSON.stringify(skills)); } catch { /* lasts until the page closes */ }
 }
 
-export function ArbitrageButton({ t, locale, categories }: { t: TFunction; locale: string; categories: Category[] }) {
-  const [open, setOpen] = useState(() => window.location.hash === HASH);
-  useEffect(() => {
-    const onHash = () => setOpen(window.location.hash === HASH);
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-  const show = (next: boolean) => {
-    setOpen(next);
-    // A shareable link (#arbitrage) that does not add history entries.
-    window.history.replaceState(null, "", next ? HASH : window.location.pathname + window.location.search);
-  };
-  return (
-    <>
-      <button className="account-btn" onClick={() => show(true)}>{t("arb.open")}</button>
-      {/* Portal: the navbar's backdrop-filter would otherwise confine the fixed overlay to the navbar's box. */}
-      {open && createPortal(<ArbitragePanel t={t} locale={locale} categories={categories} onClose={() => show(false)} />, document.body)}
-    </>
-  );
-}
-
-export function ArbitragePanel({ t, locale, categories, onClose }: {
-  t: TFunction; locale: string; categories: Category[]; onClose: () => void;
-}) {
+export function ArbitragePage({ t, locale, categories }: { t: TFunction; locale: string; categories: Category[] }) {
   const signedIn = useSignedIn();
+  // Station filters come from the server (table arbitrage_stations): enabled stations that are computed today.
+  const [stations, setStations] = useState<ArbStation[]>([]);
+  useEffect(() => {
+    arbitrageApi.stations().then((list) => setStations(list.filter((s) => s.available))).catch(() => {});
+  }, []);
+  const stationName = useMemo(() => Object.fromEntries(stations.map((s) => [s.slug, s.label])), [stations]);
+  const origins = stations.filter((s) => s.source);
+  const destinations = stations.filter((s) => s.destination);
   const [skills, setSkills] = useState<Skills | null>(loadSkills);
   const [editingSkills, setEditingSkills] = useState(false);
   const [mode, setMode] = useState<ArbMode>("instant_instant");
@@ -83,12 +64,6 @@ export function ArbitragePanel({ t, locale, categories, onClose }: {
   const price = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }), [locale]);
   const pct = useMemo(() => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }), [locale]);
   const dec = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }), [locale]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   useEffect(() => {
     const id = setTimeout(() => { setDebounced({ minProfit, minRoi, query }); setPage(0); }, 350);
@@ -177,13 +152,12 @@ export function ArbitragePanel({ t, locale, categories, onClose }: {
   const columns = orderMode ? 13 : 11;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal arb-modal" role="dialog" aria-modal="true" aria-labelledby="arb-title" onClick={(e) => e.stopPropagation()}>
-        <div className="arb-head">
-          <h2 id="arb-title">{t("arb.title")}</h2>
-          <button className="btn-secondary" onClick={onClose}>{t("arb.close")}</button>
-        </div>
+    <main className="arb-page">
+      <header className="arb-hero">
+        <h1>{t("arb.title")}</h1>
         <p>{t("arb.intro")}</p>
+      </header>
+      <section className="glass-panel arb-panel">
 
         <nav className="tabs" aria-label={t("arb.modeLabel")}>
           {(["instant_instant", "instant_order"] as ArbMode[]).map((m) => (
@@ -214,13 +188,15 @@ export function ArbitragePanel({ t, locale, categories, onClose }: {
           <label>{t("arb.from")}
             <select value={from} onChange={(e) => { const v = e.target.value; setFrom(v); if (v !== "all" && v === to) setTo("all"); setPage(0); }}>
               <option value="all">{t("arb.allStations")}</option>
-              {HUBS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              {origins.map((s) => <option key={s.slug} value={s.slug} title={s.name}>{s.label}</option>)}
             </select>
           </label>
           <label>{t("arb.to")}
             <select value={to} onChange={(e) => { setTo(e.target.value); setPage(0); }}>
               <option value="all">{t("arb.allStations")}</option>
-              {HUBS.map(([id, name]) => <option key={id} value={id} disabled={id === from}>{name}</option>)}
+              {destinations.map((s) => (
+                <option key={s.slug} value={s.slug} title={s.name} disabled={s.slug === from}>{s.label}</option>
+              ))}
             </select>
           </label>
           <label>{t("arb.category")}
@@ -281,7 +257,7 @@ export function ArbitragePanel({ t, locale, categories, onClose }: {
                         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(r); } }}>
                         <td className="arb-item"><span aria-hidden="true">{open === key ? "▾" : "▸"}</span> {r.name}
                           {r.category_name && <small>{r.category_name}</small>}</td>
-                        <td className="arb-route">{HUB_NAME[r.from]} → {HUB_NAME[r.to]}</td>
+                        <td className="arb-route">{stationName[r.from] ?? r.from} → {stationName[r.to] ?? r.to}</td>
                         <td className="num">{isk.format(r.units)}</td>
                         <td className="num">{price.format(r.avg_buy)}</td>
                         <td className="num">{price.format(r.avg_sell)}</td>
@@ -357,8 +333,8 @@ export function ArbitragePanel({ t, locale, categories, onClose }: {
         {data?.computed_at && (
           <p className="muted arb-note">{t("arb.computedAt", { time: new Date(data.computed_at).toLocaleString(locale) })}</p>
         )}
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }
 

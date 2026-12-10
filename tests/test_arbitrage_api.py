@@ -55,7 +55,7 @@ def market(client):
              _order(35, AMARR, True, 1500.0, 10), _order(34, AMARR, False, 150.0, 5),
              _order(36, AMARR, True, 106.0, 50)]          # 106 deja ganancia solo con sales tax < 5,66 %
     dodixie = [_order(34, DODIXIE, True, 125.0, 100)]
-    run_arbitrage(db_path, {s: station_orders(o, m)[1] for s, o, m in
+    run_arbitrage(db_path, {s: station_orders(o, [s])[s] for s, o, m in
                             ((JITA, jita, "jita"), (AMARR, amarr, "amarr"), (DODIXIE, dodixie, "dodixie"))},
                   now=datetime(2026, 12, 10, tzinfo=timezone.utc))
     return http
@@ -163,6 +163,47 @@ def test_result_cache_is_bounded_by_rows(market, monkeypatch):
     monkeypatch.setattr(arbitrage, "RESULT_CACHE_MAX_ROWS", 1)
     market.get("/api/arbitrage?accounting=0&broker_relations=0")
     assert len(arbitrage._results) == 1                    # nunca queda vacía aunque exceda el presupuesto
+
+
+def test_stations_endpoint_lists_enabled_stations_with_their_roles(market, client):
+    _, db_path = client
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE arbitrage_stations SET enabled = 0 WHERE slug = 'hek'")
+    conn.execute("UPDATE arbitrage_stations SET role = 'destination' WHERE slug = 'rens'")
+    conn.execute("INSERT INTO arbitrage_stations (station_id, slug, label, name, kind, role, requires_auth) "
+                 "VALUES (1035466617946, 'keepstar', 'Keepstar', 'Some Keepstar', 'structure', 'both', 1)")
+    conn.commit()
+    conn.close()
+    stations = {s["slug"]: s for s in market.get("/api/arbitrage/stations").json()["stations"]}
+    assert list(stations)[:4] == ["jita", "amarr", "dodixie", "rens"] and "hek" not in stations
+    assert stations["jita"]["label"] == "Jita" and stations["jita"]["available"] is True
+    assert stations["rens"]["source"] is False and stations["rens"]["destination"] is True
+    assert stations["keepstar"]["available"] is False
+
+
+def test_disabled_station_is_rejected_and_override_is_used(market, client):
+    _, db_path = client
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE arbitrage_stations SET broker_fee_override = 0.02 WHERE slug = 'amarr'")
+    conn.execute("UPDATE arbitrage_opportunities SET computed_at = computed_at || 'x'")   # nueva generación
+    conn.commit()
+    conn.close()
+    body = market.get(f"/api/arbitrage?{SKILLS}").json()
+    assert body["fees"]["broker_fee"]["amarr"] == 0.02 and body["fees"]["broker_fee"]["jita"] == 0.03
+    assert market.get(f"/api/arbitrage?{SKILLS}&from={JITA}&to=amarr").status_code == 200   # por station_id también
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE arbitrage_stations SET enabled = 0 WHERE slug = 'dodixie'")
+    conn.execute("UPDATE arbitrage_opportunities SET computed_at = computed_at || 'y'")
+    conn.commit()
+    conn.close()
+    assert market.get(f"/api/arbitrage?{SKILLS}&to=dodixie").status_code == 400
+    assert all(i["to"] != "dodixie" for i in market.get(f"/api/arbitrage?{SKILLS}").json()["items"])
+
+
+def test_route_fields_are_empty_until_the_route_phase(market):
+    row = market.get(f"/api/arbitrage?{SKILLS}").json()["items"][0]
+    assert row["jumps"] is None and row["route_all_highsec"] is None and row["lowsec_systems"] is None
+    assert row["profit_per_jump"] is None
 
 
 def test_detail_lists_every_tranche(market):

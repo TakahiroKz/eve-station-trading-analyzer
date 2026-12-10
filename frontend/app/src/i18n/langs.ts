@@ -33,6 +33,23 @@ export function marketPagePath(lang: Lang, marketId: string): string {
   return lang === DEFAULT_LANG ? `/${marketId}/` : `/${lang}/${marketId}/`;
 }
 
+/** Pages of the app with their own URL (one per language): the home page (landing + Screener) and the Arbitrage
+ *  page, at `/arbitrage/`, `/es/arbitrage/`... The build writes one HTML file per page and language. */
+export type Page = "home" | "arbitrage";
+export const PAGE_SLUGS: Record<Exclude<Page, "home">, string> = { arbitrage: "arbitrage" };
+
+export function pagePath(lang: Lang, page: Page): string {
+  return page === "home" ? langPath(lang) : `${langPath(lang)}${PAGE_SLUGS[page]}/`;
+}
+
+/** The page named by the path: `/arbitrage/` or `/es/arbitrage/` -> "arbitrage"; anything else is the home page. */
+export function pageFromPath(pathname: string): Page {
+  const parts = pathname.split("/").filter(Boolean);
+  const slug = parts.length === 1 ? parts[0] : parts.length === 2 ? parts[1] : null;
+  const found = (Object.entries(PAGE_SLUGS) as [Exclude<Page, "home">, string][]).find(([, s]) => s === slug);
+  return found ? found[0] : "home";
+}
+
 /** Each non-default language lives at its own path (`/es/`, `/de/`...) so search engines can
  *  index it; the default one stays at `/`. */
 export function langPath(lang: Lang): string {

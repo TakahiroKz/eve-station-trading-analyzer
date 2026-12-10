@@ -43,7 +43,7 @@ from analytics.scoring import ScoreInputs
 from analytics.trend import TrendConfig, compute_price_trends
 from analytics.trend_alerts import TrendAlertState, advance
 from ingestion.esi_client import DEFAULT_BASE_URL, EsiClient
-from scheduler.arbitrage_job import STATION_BY_MARKET, run_arbitrage, station_orders
+from scheduler.arbitrage_job import StationSink, build_station_sink, run_arbitrage
 from ingestion.markets import Market, UnknownMarketError, list_markets
 from ingestion.wallet import get_current_wallet_balance
 from reporting.excel_writer import EveCalculatorRegistro
@@ -118,11 +118,11 @@ def snapshot_retention_hours() -> float:
 
 
 def ingest_orders(client: EsiClient, region_id: int, db_path: str, market_id: str = DEFAULT_MARKET,
-                  station_sink: dict | None = None) -> list[int]:
+                  station_sink: StationSink | None = None) -> list[int]:
     """Parte rápida de la ingesta: tipos activos, libro de órdenes de la región y snapshots.
     Los nombres solo se piden para los tipos que todavía no están en `item_type` (o quedaron con
     el nombre provisional `type_N`): ya no se resuelven los ~19.500 en cada ciclo.
-    Con `station_sink`, además separa ahí las órdenes de la estación del hub (para arbitrage_job)."""
+    Con `station_sink`, además separa ahí las órdenes de las estaciones de arbitraje de la región (arbitrage_job)."""
     conn = get_connection(db_path)
     captured_at = datetime.now(timezone.utc).isoformat()
 
@@ -132,9 +132,7 @@ def ingest_orders(client: EsiClient, region_id: int, db_path: str, market_id: st
 
         orders = client.get_orders(region_id)
         if station_sink is not None:
-            picked = station_orders(orders, market_id)
-            if picked is not None:
-                station_sink[picked[0]] = picked[1]
+            station_sink.collect(market_id, orders)
         orders_by_type = build_orders_by_type(orders)
 
         known_names = {
@@ -307,7 +305,7 @@ def ingest_history(client: EsiClient, region_id: int, db_path: str, type_ids: li
 
 def ingest(client: EsiClient, region_id: int, db_path: str, backfill: bool, max_workers: int = 20,
            market_id: str = DEFAULT_MARKET, history_days: int | None = None,
-           station_sink: dict | None = None) -> list[int]:
+           station_sink: StationSink | None = None) -> list[int]:
     """Ingesta completa (órdenes + histórico): lo que corre sin flags."""
     type_ids = ingest_orders(client, region_id, db_path, market_id=market_id, station_sink=station_sink)
     ingest_history(client, region_id, db_path, type_ids, backfill=backfill, max_workers=max_workers,
@@ -725,7 +723,7 @@ def retire_unevaluated(conn, market_id: str, evaluated: set[int], snapshots: dic
 
 
 def _run_market(client: EsiClient, market: Market, db_path: str, excel_path: str, args, max_workers: int,
-                station_sink: dict | None = None) -> None:
+                station_sink: StationSink | None = None) -> None:
     """Un mercado completo según el modo pedido (ver main)."""
     market_id, region_id = market.market_id, market.region_id
     if args.history_only:
@@ -842,8 +840,14 @@ def main() -> int:
 
     start = time.time()
     failed: list[str] = []
-    # Órdenes de la estación de cada hub, separadas de la descarga de la región (solo con órdenes frescas).
-    station_sink: dict | None = None if (args.history_only or args.rescreen_only) else {}
+    # Órdenes de las estaciones de arbitraje (tabla arbitrage_stations), separadas de la descarga de su región (solo con
+    # órdenes frescas). Las estaciones de regiones que no se descargan y las estructuras se omiten y quedan en el log.
+    station_sink: StationSink | None = None
+    if not (args.history_only or args.rescreen_only):
+        try:
+            station_sink = build_station_sink(db_path, markets)
+        except Exception:
+            logger.exception("No se pudieron leer las estaciones de arbitraje; el ciclo sigue sin arbitraje")
     with EsiClient(base_url=base_url, user_agent=user_agent) as client:
         for market in markets:
             market_start = time.time()
@@ -855,15 +859,16 @@ def main() -> int:
                 logger.exception("Fallo en el mercado %s; se sigue con los demás", market.market_id)
                 failed.append(market.market_id)
                 if station_sink is not None:
-                    station_sink.pop(STATION_BY_MARKET.get(market.market_id), None)
-        if station_sink:
+                    station_sink.drop(market.market_id)
+        if station_sink is not None and station_sink.orders:
             try:
-                ingest_packaged_volumes(client, db_path, {o.type_id for orders in station_sink.values() for o in orders},
+                ingest_packaged_volumes(client, db_path,
+                                        {o.type_id for orders in station_sink.orders.values() for o in orders},
                                         max_workers=max_workers)
             except Exception:
                 logger.exception("Fallo al rellenar volúmenes empaquetados; el arbitraje sigue sin ellos")
             try:
-                run_arbitrage(db_path, station_sink)
+                run_arbitrage(db_path, station_sink.orders)
             except Exception:
                 # El arbitraje es un módulo aparte: su fallo no marca el ciclo de precios como fallido.
                 logger.exception("Fallo en arbitrage_job")

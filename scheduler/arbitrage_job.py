@@ -1,8 +1,10 @@
-"""arbitrage_job: candidatos de arbitraje entre las estaciones de los hubs, justo después del refresco de mercado.
+"""arbitrage_job: candidatos de arbitraje entre estaciones, justo después del refresco de mercado.
 
-Entrada: las órdenes de cada estación de hub que ``ingest_orders`` separó de la descarga de la región (sin llamadas
-nuevas a la ESI). Para los 20 pares (origen ≠ destino) y los dos modos calcula los candidatos con las comisiones más
-bajas posibles (``lowest_fees``) y el capital de referencia, y guarda:
+Las estaciones salen de la tabla ``arbitrage_stations`` (storage/arbitrage_stations.py): solo las habilitadas, con
+pares según su rol (origen 'source'/'both', destino 'destination'/'both'). Entrada: las órdenes de cada estación que
+``ingest_orders`` separó de la descarga de su región (sin llamadas nuevas a la ESI). Para cada par y los dos modos
+calcula los candidatos con las comisiones más bajas posibles (``lowest_fees``, o el broker fee fijo de la estación)
+y el capital de referencia, y guarda:
 
 - ``arbitrage_opportunities``: un candidato por (modo, origen, destino, ítem). La API los recalcula con las comisiones
   y el capital de cada jugador; con comisiones más altas o menos capital una oportunidad solo puede empeorar, así que
@@ -11,7 +13,7 @@ bajas posibles (``lowest_fees``) y el capital de referencia, y guarda:
   precio útil), para el desglose nivel por nivel y el recálculo en la API.
 
 Solo se reemplazan los pares cuyas dos estaciones se descargaron en este ciclo: si un mercado falló, sus pares
-conservan el cálculo anterior (con su computed_at).
+conservan el cálculo anterior (con su computed_at). Lo de estaciones que dejaron de estar habilitadas se borra.
 """
 from __future__ import annotations
 
@@ -25,13 +27,11 @@ from analytics.arbitrage import (
     MODE_INSTANT, MODE_ORDER, Order, match_instant, match_order, max_order_units, undercut_price,
 )
 from finance.arbitrage_fees import ArbitrageFees, lowest_fees
-from finance.hubs import HUB_BY_MARKET, HUBS
+from storage.arbitrage_stations import broker_overrides, load_stations, pairs, plan_stations
 from storage.db import get_app_settings_dict, get_connection
 
 logger = logging.getLogger(__name__)
 
-STATION_BY_MARKET = {hub.market_id: hub.station_id for hub in HUBS}
-MARKET_BY_STATION = {hub.station_id: hub.market_id for hub in HUBS}
 SLOW_JOB_SECONDS = 60.0
 
 
@@ -48,18 +48,43 @@ class HubOrder:
         return Order(self.price, self.volume, self.min_volume)
 
 
-def station_orders(orders: list[dict], market_id: str) -> tuple[int, list[HubOrder]] | None:
-    """Las órdenes de la región que están en la estación del hub de ese mercado (None si el mercado no es un hub)."""
-    hub = HUB_BY_MARKET.get(market_id)
-    if hub is None:
-        return None
-    picked = [
-        HubOrder(int(o["type_id"]), bool(o["is_buy_order"]), float(o["price"]), int(o["volume_remain"]),
-                 max(1, int(o.get("min_volume") or 1)), o.get("issued"))
-        for o in orders
-        if o.get("location_id") == hub.station_id and o.get("volume_remain", 0) > 0 and o.get("price", 0) > 0
-    ]
-    return hub.station_id, picked
+def station_orders(orders: list[dict], station_ids) -> dict[int, list[HubOrder]]:
+    """Las órdenes de la región que están en cada una de esas estaciones (una lista, quizá vacía, por estación)."""
+    picked: dict[int, list[HubOrder]] = {station: [] for station in station_ids}
+    for o in orders:
+        bucket = picked.get(o.get("location_id"))
+        if bucket is not None and o.get("volume_remain", 0) > 0 and o.get("price", 0) > 0:
+            bucket.append(HubOrder(int(o["type_id"]), bool(o["is_buy_order"]), float(o["price"]),
+                                   int(o["volume_remain"]), max(1, int(o.get("min_volume") or 1)), o.get("issued")))
+    return picked
+
+
+class StationSink:
+    """Recoge, mercado por mercado, las órdenes de las estaciones de arbitraje de esa región (``plan.by_market``)."""
+
+    def __init__(self, by_market: dict[str, list[int]]):
+        self.by_market = by_market
+        self.orders: dict[int, list[HubOrder]] = {}
+
+    def collect(self, market_id: str, orders: list[dict]) -> None:
+        stations = self.by_market.get(market_id)
+        if stations:
+            self.orders.update(station_orders(orders, stations))
+
+    def drop(self, market_id: str) -> None:
+        """Un mercado que falló: sus estaciones no se recalculan este ciclo."""
+        for station in self.by_market.get(market_id, []):
+            self.orders.pop(station, None)
+
+
+def build_station_sink(db_path: str, markets) -> StationSink:
+    """Reparte las estaciones habilitadas entre los mercados que se descargan este ciclo (y registra las omitidas)."""
+    conn = get_connection(db_path)
+    try:
+        stations = load_stations(conn)
+    finally:
+        conn.close()
+    return StationSink(plan_stations(stations, [(m.market_id, m.region_id) for m in markets]).by_market)
 
 
 Books = dict[int, dict[tuple[int, bool], list[HubOrder]]]     # station → (type_id, is_buy) → órdenes
@@ -91,7 +116,8 @@ def _best(orders: list[HubOrder], is_buy: bool) -> float:
 
 
 def find_candidates(books: Books, fees: ArbitrageFees, capital: float, daily_volume: dict[tuple[int, int], float],
-                    share: float) -> tuple[list[Candidate], dict[tuple[int, int, bool], float]]:
+                    share: float, pair_list: list[tuple[int, int]] | None = None,
+                    ) -> tuple[list[Candidate], dict[tuple[int, int, bool], float]]:
     """Candidatos de los dos modos para todos los pares de estaciones presentes en ``books``, y el umbral de precio
     útil de cada lado del libro: (station, type_id, is_buy) → precio máximo de venta útil / precio mínimo de compra."""
     candidates: list[Candidate] = []
@@ -104,55 +130,56 @@ def find_candidates(books: Books, fees: ArbitrageFees, capital: float, daily_vol
         else:
             useful[key] = max(useful.get(key, bound), bound)
 
-    stations = list(books)
+    if pair_list is None:                  # todos contra todos (tests y uso directo)
+        pair_list = [(o, d) for o in books for d in books if o != d]
     best = {station: {key: _best(orders, key[1]) for key, orders in book.items()} for station, book in books.items()}
-    for origin in stations:
-        asks_by_type = {t: orders for (t, is_buy), orders in books[origin].items() if not is_buy}
-        for dest in stations:
-            if dest == origin:
-                continue
-            dest_book, dest_best = books[dest], best[dest]
-            tax, broker = fees.sales_tax, fees.broker_for(dest)
-            for type_id, asks in asks_by_type.items():
-                best_ask = best[origin][(type_id, False)]
-                best_bid = dest_best.get((type_id, True))
-                if best_bid is not None:
-                    bids = dest_book[(type_id, True)]
-                    if best_bid * (1 - tax) > best_ask:
-                        result = match_instant([o.as_order() for o in asks], [o.as_order() for o in bids], capital, tax)
-                        if result.net_profit > 0:
-                            candidates.append(Candidate(MODE_INSTANT, origin, dest, type_id, result, None, None))
-                            keep(origin, type_id, False, best_bid * (1 - tax))
-                            keep(dest, type_id, True, best_ask / (1 - tax))
-                dest_best_ask = dest_best.get((type_id, False))
-                volume = daily_volume.get((dest, type_id))
-                if dest_best_ask is not None and volume and volume > 0:
-                    target = undercut_price(dest_best_ask)
-                    if target is None or target * (1 - tax - broker) <= best_ask:
-                        continue
-                    units_cap = max_order_units(volume, share)
-                    result = match_order([o.as_order() for o in asks], target, capital, tax, broker, units_cap)
+    asks_cache: dict[int, dict[int, list[HubOrder]]] = {}
+    for origin, dest in pair_list:
+        if origin not in books or dest not in books:
+            continue
+        if origin not in asks_cache:
+            asks_cache[origin] = {t: orders for (t, is_buy), orders in books[origin].items() if not is_buy}
+        asks_by_type = asks_cache[origin]
+        dest_book, dest_best = books[dest], best[dest]
+        tax, broker = fees.sales_tax, fees.broker_for(dest)
+        for type_id, asks in asks_by_type.items():
+            best_ask = best[origin][(type_id, False)]
+            best_bid = dest_best.get((type_id, True))
+            if best_bid is not None:
+                bids = dest_book[(type_id, True)]
+                if best_bid * (1 - tax) > best_ask:
+                    result = match_instant([o.as_order() for o in asks], [o.as_order() for o in bids], capital, tax)
                     if result.net_profit > 0:
-                        candidates.append(Candidate(MODE_ORDER, origin, dest, type_id, result, target, volume))
-                        keep(origin, type_id, False, target * (1 - tax - broker))
+                        candidates.append(Candidate(MODE_INSTANT, origin, dest, type_id, result, None, None))
+                        keep(origin, type_id, False, best_bid * (1 - tax))
+                        keep(dest, type_id, True, best_ask / (1 - tax))
+            dest_best_ask = dest_best.get((type_id, False))
+            volume = daily_volume.get((dest, type_id))
+            if dest_best_ask is not None and volume and volume > 0:
+                target = undercut_price(dest_best_ask)
+                if target is None or target * (1 - tax - broker) <= best_ask:
+                    continue
+                units_cap = max_order_units(volume, share)
+                result = match_order([o.as_order() for o in asks], target, capital, tax, broker, units_cap)
+                if result.net_profit > 0:
+                    candidates.append(Candidate(MODE_ORDER, origin, dest, type_id, result, target, volume))
+                    keep(origin, type_id, False, target * (1 - tax - broker))
     return candidates, useful
 
 
-def _daily_volumes(conn, stations: list[int]) -> dict[tuple[int, int], float]:
-    """volumen_diario_real (30 días, región del hub; la ESI no publica histórico por estación) por (estación, ítem)."""
+def _daily_volumes(conn, market_of: dict[int, str]) -> dict[tuple[int, int], float]:
+    """volumen_diario_real (30 días, de la REGIÓN de la estación; la ESI no publica histórico por estación)."""
     out: dict[tuple[int, int], float] = {}
-    for station in stations:
-        market = MARKET_BY_STATION[station]
+    for station, market in market_of.items():
         for row in conn.execute("SELECT type_id, volumen_diario_real FROM item_status WHERE market_id = ?", (market,)):
             out[(station, row["type_id"])] = row["volumen_diario_real"]
     return out
 
 
-def _avg_prices_7d(conn, stations: list[int]) -> dict[tuple[int, int], float]:
-    """Precio medio ponderado por volumen de los últimos 7 días con datos del mercado de cada estación."""
+def _avg_prices_7d(conn, market_of: dict[int, str]) -> dict[tuple[int, int], float]:
+    """Precio medio ponderado por volumen de los últimos 7 días con datos del mercado (región) de cada estación."""
     out: dict[tuple[int, int], float] = {}
-    for station in stations:
-        market = MARKET_BY_STATION[station]
+    for station, market in market_of.items():
         for row in conn.execute(
             "SELECT type_id, SUM(avg_price * volume) / SUM(volume) AS price FROM market_history "
             "WHERE market_id = ? AND date >= date((SELECT MAX(date) FROM market_history WHERE market_id = ?), '-6 day') "
@@ -164,22 +191,29 @@ def _avg_prices_7d(conn, stations: list[int]) -> dict[tuple[int, int], float]:
 def run_arbitrage(db_path: str, collected: dict[int, list[HubOrder]], now: datetime | None = None) -> dict:
     """Calcula y guarda los candidatos de las estaciones de ``collected``. Devuelve un resumen (para el log y tests)."""
     start = time.monotonic()
-    stations = sorted(collected)
-    if len(stations) < 2:
-        logger.info("Arbitraje: menos de 2 estaciones con datos este ciclo; nada que calcular")
-        return {"stations": stations, "candidates": 0, "orders": 0, "seconds": 0.0}
     computed_at = (now or datetime.now(timezone.utc)).isoformat()
     conn = get_connection(db_path)
     try:
+        enabled = load_stations(conn)
+        markets = [(r[0], r[1]) for r in conn.execute("SELECT market_id, region_id FROM market")]
+        market_of = plan_stations(enabled, markets).market_of
+        stations = sorted(s for s in collected if s in market_of)        # habilitadas y en una región conocida
+        _drop_disabled(conn, [s.station_id for s in enabled])
+        if len(stations) < 2:
+            conn.commit()
+            logger.info("Arbitraje: menos de 2 estaciones con datos este ciclo; nada que calcular")
+            return {"stations": stations, "candidates": 0, "orders": 0, "seconds": 0.0}
         settings = get_app_settings_dict(conn)
         share = float(settings.get("arb_max_daily_volume_share", 0.25))
         capital = float(settings.get("arb_reference_capital", 1_000_000_000.0))
         volumes_m3 = {r["type_id"]: r["packaged_volume"]
                       for r in conn.execute("SELECT type_id, packaged_volume FROM item_volume")}
-        daily = _daily_volumes(conn, stations)
-        avg_prices = _avg_prices_7d(conn, stations)
-        books = build_books(collected)
-        candidates, useful = find_candidates(books, lowest_fees(), capital, daily, share)
+        computed = {s: market_of[s] for s in stations}
+        daily = _daily_volumes(conn, computed)
+        avg_prices = _avg_prices_7d(conn, computed)
+        books = build_books({s: collected[s] for s in stations})
+        fees = lowest_fees(stations, broker_overrides(enabled))
+        candidates, useful = find_candidates(books, fees, capital, daily, share, pairs(enabled, stations))
 
         kept_orders = []
         for (station, type_id, is_buy), bound in useful.items():
@@ -211,6 +245,14 @@ def run_arbitrage(db_path: str, collected: dict[int, list[HubOrder]], now: datet
     log("Arbitraje: %d candidatos, %d órdenes guardadas, %d estaciones en %.1fs%s", len(candidates), len(kept_orders),
         len(stations), seconds, " (MÁS DE 60 s)" if seconds > SLOW_JOB_SECONDS else "")
     return summary
+
+
+def _drop_disabled(conn, enabled_ids: list[int]) -> None:
+    """Borra órdenes y oportunidades de estaciones que ya no están habilitadas (o se borraron de la tabla)."""
+    marks = ",".join("?" * len(enabled_ids)) or "NULL"
+    conn.execute(f"DELETE FROM hub_order WHERE station_id NOT IN ({marks})", enabled_ids)
+    conn.execute(f"DELETE FROM arbitrage_opportunities WHERE origin_station_id NOT IN ({marks}) "
+                 f"OR dest_station_id NOT IN ({marks})", enabled_ids + enabled_ids)
 
 
 def _row(c: Candidate, capital: float, packaged_volume: float | None, avg_price: float | None, computed_at: str) -> tuple:

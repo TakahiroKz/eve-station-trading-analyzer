@@ -2,6 +2,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from storage.arbitrage_stations import seed_stations
 from storage.settings_registry import SETTINGS
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
@@ -101,6 +102,13 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE character_order ADD COLUMN price_gap REAL NOT NULL DEFAULT 0")
         if not _column_exists(conn, "character_order", "best_price"):
             conn.execute("ALTER TABLE character_order ADD COLUMN best_price REAL")
+
+    # Columnas de ruta del arbitraje (vacías hasta la fase de rutas): la tabla ya existe en producción desde el PR #116.
+    if _table_sql(conn, "arbitrage_opportunities") is not None:
+        for column, sql_type in (("jumps", "INTEGER"), ("route_all_highsec", "INTEGER"),
+                                 ("lowsec_systems", "INTEGER"), ("profit_per_jump", "REAL")):
+            if not _column_exists(conn, "arbitrage_opportunities", column):
+                conn.execute(f"ALTER TABLE arbitrage_opportunities ADD COLUMN {column} {sql_type}")
 
     conn.commit()
 
@@ -317,6 +325,7 @@ def init_db(db_path: str) -> None:
         _migrate_to_multimarket(conn)
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         _seed_markets(conn)
+        seed_stations(conn)
         conn.executescript(ANALYTICS_SCHEMA)
         conn.executescript(NOTIFICATION_OUTBOX_SCHEMA)
         _migrate_classification_settings(conn)

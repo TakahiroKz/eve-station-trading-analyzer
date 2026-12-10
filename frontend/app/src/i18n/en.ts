@@ -523,10 +523,11 @@ export const en = {
   "myfees.detail": "Figures calculated with your fees: broker fee {broker}%, sales tax {tax}%.",
   "capital.fromWallet": "Capital: {n} M ISK — your wallet balance",
 
+  "meta.arbTitle": "Hub arbitrage in EVE Online: buy in one trade hub, sell in another | EveMarket Screener",
+  "meta.arbDescription": "Arbitrage between Jita, Amarr, Dodixie, Rens and Hek using only the orders inside each hub station: units, taxes with your skills, net profit, ROI and ISK per m³, refreshed every 5 minutes.",
   "arb.open": "Arbitrage Trading",
   "arb.title": "Arbitrage Trading",
   "arb.intro": "Buy in one trade hub station and sell in another. Only orders inside each hub station count (never the whole region), so there are no false opportunities from orders in other systems.",
-  "arb.close": "Close",
   "arb.modeLabel": "Mode",
   "arb.modeInstant": "Instant / Instant",
   "arb.modeOrder": "Instant / Sell order",

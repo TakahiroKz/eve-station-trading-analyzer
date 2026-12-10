@@ -770,6 +770,12 @@ def sitemap() -> Response:
         url(f"{BASE_URL}{lang_path(lang)}", lastmod(latest), home_alternates)
         for lang in SITEMAP_LANGS
     ]
+    # The Arbitrage page in every language (built by the frontend at /arbitrage/, /es/arbitrage/...).
+    arb_alternates = "".join(
+        f'<xhtml:link rel="alternate" hreflang="{lang}" href="{BASE_URL}{lang_path(lang)}arbitrage/"/>'
+        for lang in SITEMAP_LANGS
+    ) + f'<xhtml:link rel="alternate" hreflang="x-default" href="{BASE_URL}/arbitrage/"/>'
+    parts += [url(f"{BASE_URL}{lang_path(lang)}arbitrage/", lastmod(latest), arb_alternates) for lang in SITEMAP_LANGS]
     from backend.api.market_pages import sitemap_market_urls  # lazy: market_pages imports this module
     parts += sitemap_market_urls(url, lastmod)
     parts.append(url(f"{BASE_URL}/items", lastmod(latest)))

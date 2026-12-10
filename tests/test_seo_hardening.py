@@ -71,6 +71,14 @@ def test_language_root_without_trailing_slash_redirects_in_one_hop(client):
     assert response.headers["location"] == "https://evemarket-analyzer.online/es/"
 
 
+def test_arbitrage_page_gets_its_trailing_slash_in_every_language():
+    host = "evemarket-analyzer.online"
+    assert canonical_redirect(host, "https", "/arbitrage") == "https://evemarket-analyzer.online/arbitrage/"
+    assert canonical_redirect(host, "https", "/es/arbitrage") == "https://evemarket-analyzer.online/es/arbitrage/"
+    assert canonical_redirect(host, "https", "/arbitrage/") is None
+    assert canonical_redirect(host, "https", "/api/arbitrage") is None
+
+
 def test_language_root_with_slash_is_left_alone():
     assert canonical_redirect("evemarket-analyzer.online", "https", "/de/") is None
     assert canonical_redirect("evemarket-analyzer.online", "https", "/de?x=1") == (

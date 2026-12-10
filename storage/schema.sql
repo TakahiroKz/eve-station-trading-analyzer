@@ -252,6 +252,24 @@ CREATE INDEX IF NOT EXISTS idx_hub_order_type ON hub_order(type_id, station_id, 
 -- Candidatos de arbitraje entre hubs (estación → estación), por modo. Se calculan con las comisiones MÁS BAJAS
 -- posibles (Accounting V, Broker Relations V, standings 10) para no perder ninguna oportunidad: la API los recalcula
 -- con las comisiones y el capital de cada jugador. shipping_cost queda reservado (sin lógica todavía).
+-- Estaciones del arbitraje (ver storage/arbitrage_stations.py): el job y la API las leen de aquí, no del código.
+-- slug y label no estaban en el requerimiento: el slug es la clave en la API/URL (from=jita) y label el nombre corto.
+CREATE TABLE IF NOT EXISTS arbitrage_stations (
+    station_id          INTEGER PRIMARY KEY,
+    slug                TEXT NOT NULL UNIQUE,
+    label               TEXT NOT NULL,
+    name                TEXT NOT NULL,
+    system_id           INTEGER,
+    region_id           INTEGER,
+    security            REAL,
+    kind                TEXT NOT NULL CHECK (kind IN ('npc_station', 'structure')),
+    is_hub              INTEGER NOT NULL DEFAULT 0 CHECK (is_hub IN (0, 1)),
+    role                TEXT NOT NULL DEFAULT 'both' CHECK (role IN ('source', 'destination', 'both')),
+    broker_fee_override REAL CHECK (broker_fee_override IS NULL OR (broker_fee_override >= 0 AND broker_fee_override < 1)),
+    requires_auth       INTEGER NOT NULL DEFAULT 0 CHECK (requires_auth IN (0, 1)),
+    enabled             INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
+);
+
 CREATE TABLE IF NOT EXISTS arbitrage_opportunities (
     mode                TEXT NOT NULL CHECK (mode IN ('instant_instant', 'instant_order')),
     origin_station_id   INTEGER NOT NULL,
@@ -271,6 +289,11 @@ CREATE TABLE IF NOT EXISTS arbitrage_opportunities (
     dest_daily_volume   REAL,
     dest_avg_price_7d   REAL,   -- precio medio ponderado de 7 días en el destino (métrica informativa, no filtra)
     shipping_cost       REAL,
+    -- Ruta (fase futura con ESI /route?flag=secure): vacías en el MVP. Bases anteriores: ver _migrate_schema.
+    jumps               INTEGER,
+    route_all_highsec   INTEGER CHECK (route_all_highsec IS NULL OR route_all_highsec IN (0, 1)),
+    lowsec_systems      INTEGER,
+    profit_per_jump     REAL,
     computed_at         TEXT NOT NULL,
     PRIMARY KEY (mode, origin_station_id, dest_station_id, type_id)
 );

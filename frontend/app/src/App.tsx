@@ -6,14 +6,14 @@ import {
 } from "./api";
 import { DONATE_URL } from "./config";
 import {
-  LANGS, isLang, translateReason, translateRecommendation,
+  LANGS, isLang, langPath, pageFromPath, pagePath, translateReason, translateRecommendation,
   translateSettingCategory, translateSettingLabel, translateSpread, type MessageKey, type TFunction,
 } from "./i18n";
 import { useI18n } from "./i18n/useI18n";
 import { BEST_COUNT, BEST_MIN_ROI, BestNow, FaqSection, Hero, HowItWorks, MarketsSection, SiteFooter, Stats, SupportBand } from "./Landing";
 import { AccountMenu } from "./AccountMenu";
 import { SimulatorButton } from "./SimulatorPanel";
-import { ArbitrageButton } from "./ArbitragePanel";
+import { ArbitragePage } from "./ArbitragePage";
 import { CapitalPicker, MAX_CAPITAL, MIN_CAPITAL, snapCapital } from "./CapitalPicker";
 import { MyFeesSwitch, readUseMyFees, storeUseMyFees, useSignedIn, useWalletCapital, type FeeProfileInfo } from "./MyFees";
 import { UnitRecommendationBox } from "./UnitRecommendationBox";
@@ -24,6 +24,13 @@ import "./App.css";
 // Remembers that this browser belongs to the signed-in owner, so the public landing (hero,
 // stats...) is not drawn for a moment on every load before the session check answers.
 const OWNER_HINT_KEY = "owner";
+// The page this document is (the URL path decides it once; moving between pages is a full navigation).
+const PAGE = pageFromPath(window.location.pathname);
+// The arbitrage view used to open as a panel from `#arbitrage`: links shared in that form go to its page.
+if (PAGE === "home" && window.location.hash === "#arbitrage") {
+  const lang = window.location.pathname.split("/").filter(Boolean)[0];
+  window.location.replace(`${isLang(lang) ? langPath(lang) : "/"}arbitrage/`);
+}
 
 function readOwnerHint(): boolean {
   try {
@@ -218,8 +225,16 @@ export default function App() {
   // una donación (se configura como return URL del botón Donar, ver OPERATIONS.md).
   const [view, setView] = useState<"screener" | "orders" | "settings" | "thanks">(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.has("gracias") || params.has("thanks") ? "thanks" : "screener";
+    if (params.has("gracias") || params.has("thanks")) return "thanks";
+    // The owner's view buttons on the Arbitrage page link back here with ?view=.
+    const asked = params.get("view");
+    return asked === "orders" || asked === "settings" ? asked : "screener";
   });
+  // From another page (Arbitrage) the owner's view buttons go back to the home page and open that view.
+  const openView = (next: "screener" | "orders" | "settings") => {
+    if (PAGE === "home") setView(next);
+    else window.location.assign(`${langPath(lang)}${next === "screener" ? "" : `?view=${next}`}`);
+  };
   const [characterOrders, setCharacterOrders] = useState<CharacterOrder[]>([]);
   const [closedOrders, setClosedOrders] = useState<CharacterOrderClosed[]>([]);
   const [orderFills, setOrderFills] = useState<CharacterOrderFill[]>([]);
@@ -258,8 +273,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    api.summary(market).then(setSummary).catch((e) => setError(String(e)));
     api.categories(market).then(setCategories).catch(() => {});
+    if (PAGE !== "home") return; // the Arbitrage page needs only the category list
+    api.summary(market).then(setSummary).catch((e) => setError(String(e)));
     // "Best right now": the most-traded items (trades/day, 7d) with ROI above BEST_MIN_ROI. The API
     // cannot filter by ROI, so a wide page sorted by trades is filtered here.
     api
@@ -272,12 +288,13 @@ export default function App() {
 
   useEffect(() => {
     // Keep the choice in the URL (shareable) and in this browser; Jita, the default, leaves the URL clean.
+    if (PAGE !== "home") return;
     try {
       const params = new URLSearchParams(window.location.search);
       if (market === DEFAULT_MARKET) params.delete(MARKET_KEY);
       else params.set(MARKET_KEY, market);
       const rest = params.toString();
-      // The hash is kept: it opens panels such as #arbitrage.
+      // The hash is kept (#screener, #how-it-works...).
       window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
       window.localStorage.setItem(MARKET_KEY, market);
     } catch {
@@ -443,6 +460,7 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (PAGE !== "home") return;
     setLoading(true);
     setError(null);
     api
@@ -664,14 +682,20 @@ export default function App() {
             // Visitors get the page links instead of the engine clocks, which only mean
             // something to the owner (the next-refresh time is in the stats cards).
             <div className="public-nav">
-              <a className="public-nav-link" href="#screener">{t("nav.screener")}</a>
-              <a className="public-nav-link" href="#how-it-works">{t("nav.howItWorks")}</a>
+              <a className="public-nav-link" href={PAGE === "home" ? "#screener" : `${langPath(lang)}#screener`}>{t("nav.screener")}</a>
+              <a className="public-nav-link" href={PAGE === "home" ? "#how-it-works" : `${langPath(lang)}#how-it-works`}>{t("nav.howItWorks")}</a>
               <a className="public-nav-link" href="/items">{t("nav.allItems")}</a>
             </div>
           )}
           <div className={authenticated ? "navbar-links" : "navbar-links is-public"}>
             <SimulatorButton t={t} />
-            <ArbitrageButton t={t} locale={locale} categories={categories} />
+            <a
+              className={PAGE === "arbitrage" ? "account-btn active" : "account-btn"}
+              href={pagePath(lang, "arbitrage")}
+              aria-current={PAGE === "arbitrage" ? "page" : undefined}
+            >
+              {t("arb.open")}
+            </a>
             <AccountMenu t={t} />
             <label className="lang-picker">
               <svg className="lang-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18" /></svg>
@@ -689,16 +713,16 @@ export default function App() {
             </label>
             {authenticated && (
               <button
-                className={view === "screener" ? "navbar-link active" : "navbar-link"}
-                onClick={() => setView("screener")}
+                className={PAGE === "home" && view === "screener" ? "navbar-link active" : "navbar-link"}
+                onClick={() => openView("screener")}
               >
                 {t("nav.screener")}
               </button>
             )}
             {authenticated && (
               <button
-                className={view === "orders" ? "navbar-link active" : "navbar-link"}
-                onClick={() => setView("orders")}
+                className={PAGE === "home" && view === "orders" ? "navbar-link active" : "navbar-link"}
+                onClick={() => openView("orders")}
               >
                 {t("nav.orders")}
                 {undercutCount > 0 && <span className="badge badge-warning">{undercutCount}</span>}
@@ -706,8 +730,8 @@ export default function App() {
             )}
             {authenticated && (
               <button
-                className={view === "settings" ? "navbar-link active" : "navbar-link"}
-                onClick={() => setView("settings")}
+                className={PAGE === "home" && view === "settings" ? "navbar-link active" : "navbar-link"}
+                onClick={() => openView("settings")}
               >
                 {t("nav.settings")}
               </button>
@@ -726,7 +750,9 @@ export default function App() {
         </div>
       </nav>
 
-      {view === "thanks" ? (
+      {PAGE === "arbitrage" ? (
+        <ArbitragePage t={t} locale={locale} categories={categories} />
+      ) : view === "thanks" ? (
         <div className="glass-panel thanks-panel">
           <div className="thanks-heart">♥</div>
           <h2>{t("thanks.title")}</h2>

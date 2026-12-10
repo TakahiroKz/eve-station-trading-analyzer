@@ -523,10 +523,11 @@ export const de: Messages = {
   "myfees.detail": "Zahlen mit deinen Gebühren berechnet: Brokergebühr {broker}%, Verkaufssteuer {tax}%.",
   "capital.fromWallet": "Kapital: {n} Mio. ISK — dein Wallet-Guthaben",
 
+  "meta.arbTitle": "Hub-Arbitrage in EVE Online: in einem Handelszentrum kaufen, im anderen verkaufen | EveMarket Screener",
+  "meta.arbDescription": "Arbitrage zwischen Jita, Amarr, Dodixie, Rens und Hek nur mit den Aufträgen in der Station jedes Hubs: Einheiten, Steuern mit deinen Skills, Nettogewinn, ROI und ISK pro m³, alle 5 Minuten aktualisiert.",
   "arb.open": "Arbitrage-Handel",
   "arb.title": "Arbitrage-Handel",
   "arb.intro": "Kaufe in der Station eines Handelszentrums und verkaufe in einer anderen. Es zählen nur Aufträge in der Station des jeweiligen Hubs (nie die ganze Region), damit Aufträge in anderen Systemen keine falschen Gelegenheiten erzeugen.",
-  "arb.close": "Schließen",
   "arb.modeLabel": "Modus",
   "arb.modeInstant": "Sofort / Sofort",
   "arb.modeOrder": "Sofort / Verkaufsauftrag",
