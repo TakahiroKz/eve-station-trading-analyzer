@@ -2,7 +2,7 @@
 
 IndexNow exige servir la clave en `https://<host>/<clave>.txt`. La clave es pública por
 diseño (cualquiera puede leerla en ese archivo), así que no es un secreto. El envío de URLs
-lo hace `scripts/indexnow_submit.py`.
+lo hace a diario `scheduler/indexnow_job.py` (solo URLs nuevas); `scripts/indexnow_submit.py` envía todo a mano.
 """
 import os
 

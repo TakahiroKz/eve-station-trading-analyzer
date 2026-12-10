@@ -45,6 +45,7 @@ from analytics.trend_alerts import TrendAlertState, advance
 from ingestion.esi_client import DEFAULT_BASE_URL, EsiClient
 from ingestion.arbitrage_routes import refresh_routes
 from scheduler.arbitrage_job import StationSink, build_station_sink, collect_structures, run_arbitrage
+from scheduler.indexnow_job import run_indexnow
 from ingestion.markets import Market, UnknownMarketError, list_markets
 from ingestion.wallet import get_current_wallet_balance
 from reporting.excel_writer import EveCalculatorRegistro
@@ -885,6 +886,13 @@ def main() -> int:
 
     if args.history_only:
         logger.info("Histórico completo en %.1fs", time.time() - start)
+        if requested is None:
+            # Aviso diario a IndexNow de las URLs nuevas del sitemap (el job de histórico corre cada hora; el
+            # envío se limita solo a una vez al día). No forma parte del histórico: su fallo no marca el job.
+            try:
+                run_indexnow(db_path)
+            except Exception:
+                logger.exception("Fallo en el aviso diario a IndexNow; se reintenta en la próxima pasada")
     else:
         logger.info("Pipeline completo en %.1fs", time.time() - start)
     if failed:
