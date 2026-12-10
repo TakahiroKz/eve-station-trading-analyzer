@@ -1,8 +1,8 @@
 # Arbitraje: estaciones adicionales y estructuras de jugadores
 
-**Estado: PENDIENTE — feature futura, no implementada.** Registrada el 2026-12-10, después del MVP de Arbitrage
-Trading (5 hubs NPC). El requerimiento del dueño se copia tal cual abajo; las notas del final describen el punto de
-partida del código actual y el uso de base de datos medido para el MVP.
+**Estado (2026-12-10):** la preparación está **implementada**: tabla, pares por rol, broker fee por estación, columnas de
+ruta, `GET /api/arbitrage/stations` y filtros del front. **Sin implementar, solo diseño:** la descarga de
+estructuras (fase 2, abajo) y el cálculo de rutas. El requerimiento del dueño se copia tal cual.
 
 ---
 
@@ -51,27 +51,73 @@ partida del código actual y el uso de base de datos medido para el MVP.
 
 ---
 
-## Punto de partida en el código (MVP, 2026-12-10)
+## Implementación (fase 1)
 
-Dónde están hoy los IDs fijos que esta feature debe reemplazar por `arbitrage_stations`:
+| Pieza | Dónde |
+|---|---|
+| Tabla `arbitrage_stations` (+ `slug` y `label`, que no pedía el requerimiento: clave de la API y nombre corto) | `storage/schema.sql` |
+| Siembra de los 5 hubs (INSERT OR IGNORE: no pisa cambios del administrador) | `storage/arbitrage_stations.py` → `seed_stations`, llamada desde `init_db` |
+| Estaciones por región, omisiones con log (estructura / región no descargada) | `plan_stations` y `build_station_sink` (`scheduler/arbitrage_job.py`) |
+| Pares según el rol, nunca origen = destino | `storage/arbitrage_stations.py` → `pairs` |
+| Broker fee por estación con `broker_fee_override` | `finance/arbitrage_fees.py` (`fees_for`, `fees_from_skills`, `lowest_fees`) |
+| Columnas `jumps`, `route_all_highsec`, `lowsec_systems`, `profit_per_jump` (vacías) | `storage/schema.sql` y migración en `storage/db.py` |
+| `GET /api/arbitrage/stations` | `backend/api/arbitrage.py` |
+| Filtros de origen y destino desde la API | `frontend/app/src/ArbitragePage.tsx` |
 
-- `finance/hubs.py` → `HUBS`: los 5 hubs con station_id, corporación dueña y facción (los usa también EF-02 para
-  standings; no borrarlo, sino sembrar la tabla desde él o dejarlo como fuente de los datos de facción).
-- `scheduler/arbitrage_job.py` → `STATION_BY_MARKET` / `MARKET_BY_STATION` y `station_orders()` (filtra por
-  `location_id` de la estación del hub de cada región descargada). Con la tabla, el filtro pasa a ser «todas las
-  estaciones habilitadas de esta región».
-- `backend/api/arbitrage.py` → `STATION_BY_KEY` / `HUB_MARKET` (validación de `from`/`to` y nombres en la respuesta).
-- `frontend/app/src/ArbitragePanel.tsx` → constante `HUBS` (lista del filtro): pasa a venir de
-  `GET /api/arbitrage/stations`.
+Detalles:
 
-Lo que ya está preparado:
+- Al deshabilitar una estación, el siguiente ciclo borra sus órdenes y oportunidades; la API deja de aceptarla en
+  `from`/`to` (400) cuando carga el ciclo nuevo.
+- Las estaciones que no son hubs usan, para el modo B, el volumen diario y el precio de 7 días de **su región**: la ESI
+  no publica histórico por estación, así que en estaciones secundarias la demanda local queda sobreestimada.
+- Con sesión, en estaciones que no son hubs el broker fee se calcula con las skills del jugador y standings 0 (no se
+  conoce al dueño). Con `broker_fee_override`, ese valor manda para todos.
+- `finance/hubs.py` sigue existiendo: tiene la corporación y la facción dueñas de cada hub, que el perfil EF-02 usa
+  para los standings.
 
-- `finance/arbitrage_fees.py` → `ArbitrageFees.broker_fee` ya es un dict **por estación**; aplicar
-  `broker_fee_override` es completar ese dict (las estructuras tienen broker fee propio del dueño y no usan standings).
-- `arbitrage_opportunities.shipping_cost` ya existe (nullable) y la tabla es nueva, sin datos históricos: las columnas
-  de ruta se agregan con `ALTER TABLE ... ADD COLUMN` sin costo.
-- El volumen diario usado en el modo B es el de la **región** (`item_status.volumen_diario_real`): para estaciones
-  secundarias de una misma región sobreestima la demanda local. Definir el criterio antes de habilitarlas.
+## Diseño de la fase 2: `fetch_structure_orders(structure_id, token)` (sin implementar)
+
+**Endpoint:** `GET /markets/structures/{structure_id}/?page=N`, con `Authorization: Bearer <access token>` y el scope
+`esi-markets.structure_markets.v1`. Paginado con `X-Pages`, igual que `/markets/{region_id}/orders/`. Las órdenes
+tienen el mismo formato que las de región, así que la salida pasa por `station_orders` y `StationSink` sin cambios.
+
+**Firma propuesta** (en `ingestion/structure_markets.py`):
+
+```python
+class StructureUnavailable(Exception): ...      # 403: el personaje de servicio no tiene acceso de docking/mercado
+class StructureNotFound(Exception): ...         # 404: la estructura ya no existe (destruida, ID mal copiado)
+
+def fetch_structure_orders(client: EsiClient, structure_id: int, token: str) -> list[dict]:
+    """Todas las páginas de órdenes de la estructura. Reutiliza EsiClient._get (respeta X-Esi-Error-Limit-Remain,
+    reintenta 420 con Retry-After y 5xx con backoff). 403 → StructureUnavailable, 404 → StructureNotFound."""
+```
+
+**Flujo en el ciclo** (después del bucle de regiones, antes de `run_arbitrage`):
+
+1. Obtener un access token del **personaje de servicio** (refresh token → token de acceso; caché en memoria hasta que
+   vence). Si no hay personaje configurado, se omiten todas las estructuras con un solo aviso en el log.
+2. Para cada estructura habilitada (`kind='structure'`), `fetch_structure_orders` y `sink.orders[structure_id] = ...`.
+3. **403:** marcar la estación como no disponible (columna nueva `unavailable_since` o `enabled = 0` con
+   `disabled_reason`; recomiendo la primera para no perder la configuración), log de advertencia y seguir con las
+   demás. No reintentar en el mismo ciclo: los 403 cuentan contra el límite de errores de la ESI.
+4. **404:** igual que 403, con otro motivo.
+5. **Límite de errores:** si `X-Esi-Error-Limit-Remain` baja de un umbral (p. ej. 20), cortar las estructuras que
+   falten en este ciclo y loguearlo, para no arriesgar el bloqueo de la IP, que también usa la descarga de regiones.
+6. El volumen diario y el precio de 7 días de una estructura serán los de su región (mismo criterio que las estaciones
+   NPC secundarias).
+
+**Token del personaje de servicio:**
+
+- Lo configura el administrador una sola vez con un login SSO aparte que pida solo
+  `esi-markets.structure_markets.v1` (p. ej. `scripts/service_character.py login`). Nunca el token de un visitante.
+- El refresh token se guarda cifrado con el mismo esquema que los usuarios (`storage/token_crypto.py`, AES-256-GCM
+  con `USERS_ENC_KEYS` y el character_id como dato asociado), en una tabla propia `service_character`.
+- Nunca sale por la API ni llega al front; los logs muestran solo el character_id.
+- Si el refresh falla (token revocado), log de error y alerta del watchdog; las estructuras se omiten hasta que se
+  vuelva a autorizar.
+
+**Broker fee en estructuras:** lo fija su dueño y la ESI no lo publica. Se carga a mano en `broker_fee_override`
+(si falta, la estructura no se habilita, porque el cálculo del modo B sería incorrecto). El sales tax es el mismo.
 
 ## Uso de base de datos del MVP (medido 2026-12-10, libros reales de los 5 hubs)
 

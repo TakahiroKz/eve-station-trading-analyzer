@@ -1764,14 +1764,16 @@
 .myfees-info { color: var(--accent-cyan); }
 
 /* ---------- Arbitrage Trading ---------- */
-.arb-modal { width: min(1280px, 100%); }
-.arb-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.arb-head .btn-secondary { width: auto; flex: none; }
+.arb-page { display: flex; flex-direction: column; gap: 14px; }
+.arb-hero h1 { margin: 6px 0 6px; font-size: 1.7rem; font-weight: 700; }
+.arb-hero p { margin: 0; max-width: 80ch; color: var(--ink-dim); line-height: 1.5; }
+.arb-panel { padding: 16px 18px; }
+.account-btn.active { border-color: var(--accent-cyan); color: var(--accent-cyan); }
 .arb-mode-help, .arb-note { font-size: 12.5px; margin: 6px 0; }
 .arb-fees { font-size: 13px; margin: 8px 0; color: var(--ink); }
 .arb-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; align-items: end; }
 .arb-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-dim); }
-.arb-modal input, .arb-modal select {
+.arb-page input, .arb-page select {
   width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--panel-strong); color: var(--ink); font: inherit; font-size: 13px;
 }
@@ -1796,5 +1798,5 @@
 .arb-empty { text-align: center; padding: 18px; }
 .arb-error { color: var(--negative); }
 .arb-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-dim); margin: 2px 0 8px; cursor: pointer; }
-.arb-modal .arb-check input { width: auto; }
+.arb-page .arb-check input { width: auto; }
 .arb-table td.arb-warn { color: var(--warning); font-weight: 600; }

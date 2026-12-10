@@ -523,10 +523,11 @@ export const es: Messages = {
   "myfees.detail": "Cifras calculadas con tus comisiones: broker fee {broker}%, impuesto de ventas {tax}%.",
   "capital.fromWallet": "Capital: {n} M ISK — el saldo de tu wallet",
 
+  "meta.arbTitle": "Arbitraje entre hubs en EVE Online: compra en un hub y vende en otro | EveMarket Screener",
+  "meta.arbDescription": "Arbitraje entre Jita, Amarr, Dodixie, Rens y Hek usando solo las órdenes dentro de la estación de cada hub: unidades, impuestos con tus skills, ganancia neta, ROI e ISK por m³, actualizado cada 5 minutos.",
   "arb.open": "Arbitraje",
   "arb.title": "Arbitrage Trading",
   "arb.intro": "Compra en la estación de un hub y vende en otra. Solo cuentan las órdenes dentro de la estación de cada hub (nunca toda la región), así no aparecen oportunidades falsas por órdenes en otros sistemas.",
-  "arb.close": "Cerrar",
   "arb.modeLabel": "Modo",
   "arb.modeInstant": "Instantáneo / Instantáneo",
   "arb.modeOrder": "Instantáneo / Orden de venta",

@@ -304,7 +304,14 @@ async function getArb<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface ArbStation {
+  station_id: number; slug: string; label: string; name: string; kind: "npc_station" | "structure"; is_hub: boolean;
+  role: "source" | "destination" | "both"; source: boolean; destination: boolean; available: boolean;
+  security: number | null; broker_fee_override: number | null;
+}
+
 export const arbitrageApi = {
+  stations: () => getArb<{ stations: ArbStation[] }>("/arbitrage/stations").then((r) => r.stations),
   list: (params: URLSearchParams) => getArb<ArbPage>(`/arbitrage?${params}`),
   detail: (typeId: number, params: URLSearchParams) => getArb<ArbDetail>(`/arbitrage/${typeId}?${params}`),
 };

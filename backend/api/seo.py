@@ -17,6 +17,8 @@ CANONICAL_HOST = os.environ.get("CANONICAL_HOST", "evemarket-analyzer.online")
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 PUBLIC_API_CACHE = "public, max-age=30"
 LANGUAGE_ROOTS = ("/es", "/de", "/fr", "/it")  # per-language home pages built by the frontend
+# Other pages the frontend build writes as directories, in every language: /arbitrage/, /es/arbitrage/...
+PAGE_ROOTS = ("/arbitrage", *(f"{root}/arbitrage" for root in LANGUAGE_ROOTS))
 
 
 def docs_kwargs() -> dict:
@@ -37,7 +39,7 @@ def canonical_redirect(host: str, forwarded_proto: str, path_qs: str) -> str | N
     # /es -> /es/: the per-language pages are directories; StaticFiles would answer 307 with
     # an http:// Location (it only sees the tunnel's plain HTTP), costing a second redirect.
     path, sep, query = path_qs.partition("?")
-    fixed_path = f"{path}/" if path in LANGUAGE_ROOTS else path
+    fixed_path = f"{path}/" if path in LANGUAGE_ROOTS or path in PAGE_ROOTS else path
     fixed = f"{fixed_path}{sep}{query}"
     if host == CANONICAL_HOST and forwarded_proto != "http" and fixed == path_qs:
         return None

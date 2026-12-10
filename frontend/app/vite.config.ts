@@ -7,7 +7,9 @@ import { en } from './src/i18n/en'
 import { es } from './src/i18n/es'
 import { fr } from './src/i18n/fr'
 import { it } from './src/i18n/it'
-import { DEFAULT_LANG, LANGS, LOCALES, MARKET_PAGES, langPath, marketPagePath, type Lang } from './src/i18n/langs'
+import {
+  DEFAULT_LANG, LANGS, LOCALES, MARKET_PAGES, langPath, marketPagePath, pageFromPath, pagePath, type Lang, type Page,
+} from './src/i18n/langs'
 
 const SITE = 'https://evemarket-analyzer.online'
 const DICTS: Record<Lang, Record<string, string>> = { en, es, de, fr, it }
@@ -15,13 +17,13 @@ const DICTS: Record<Lang, Record<string, string>> = { en, es, de, fr, it }
 const escapeHtml = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-const pageUrl = (lang: Lang) => `${SITE}${langPath(lang)}`
+const pageUrl = (lang: Lang, page: Page = 'home') => `${SITE}${pagePath(lang, page)}`
 const manifestPath = (lang: Lang) => (lang === DEFAULT_LANG ? '/manifest.json' : `${langPath(lang)}manifest.json`)
 
-/** `<link rel="alternate" hreflang>` for every language, the same block on every page. */
-function hreflangTags(): string {
-  const tags = LANGS.map(({ code }) => `<link rel="alternate" hreflang="${code}" href="${pageUrl(code)}" />`)
-  tags.push(`<link rel="alternate" hreflang="x-default" href="${pageUrl(DEFAULT_LANG)}" />`)
+/** `<link rel="alternate" hreflang>` for every language of one page. */
+function hreflangTags(page: Page): string {
+  const tags = LANGS.map(({ code }) => `<link rel="alternate" hreflang="${code}" href="${pageUrl(code, page)}" />`)
+  tags.push(`<link rel="alternate" hreflang="x-default" href="${pageUrl(DEFAULT_LANG, page)}" />`)
   return tags.join('\n    ')
 }
 
@@ -57,19 +59,34 @@ function noscriptBlock(lang: Lang): string {
   ].join('\n      ')
 }
 
-/** Fill the language placeholders of `index.html` (see the SEO_ tokens there). */
-function renderPage(template: string, lang: Lang): string {
+/** What crawlers without JavaScript get on the Arbitrage page: what it does, the two modes and the way back. */
+function arbitrageNoscript(lang: Lang): string {
   const d = DICTS[lang]
+  const text = (key: string) => escapeHtml(d[key] ?? en[key as keyof typeof en])
+  return [
+    `<h1>${text('arb.title')}</h1>`,
+    `<p>${text('arb.intro')}</p>`,
+    `<h2>${text('arb.modeInstant')}</h2><p>${text('arb.modeInstantHelp')}</p>`,
+    `<h2>${text('arb.modeOrder')}</h2><p>${text('arb.modeOrderHelp')}</p>`,
+    `<p>${text('arb.noShipping')}</p>`,
+    `<p><a href="${langPath(lang)}">${text('nav.screener')}</a></p>`,
+  ].join('\n      ')
+}
+
+/** Fill the language placeholders of `index.html` (see the SEO_ tokens there) for one page. */
+function renderPage(template: string, lang: Lang, page: Page = 'home'): string {
+  const d = DICTS[lang]
+  const home = page === 'home'
   const fill: Record<string, string> = {
     '%SEO_LANG%': lang,
-    '%SEO_TITLE%': escapeHtml(d['meta.title']),
-    '%SEO_DESCRIPTION%': escapeHtml(d['meta.description']),
-    '%SEO_OG_DESCRIPTION%': escapeHtml(d['meta.ogDescription']),
-    '%SEO_CANONICAL%': pageUrl(lang),
+    '%SEO_TITLE%': escapeHtml(d[home ? 'meta.title' : 'meta.arbTitle']),
+    '%SEO_DESCRIPTION%': escapeHtml(d[home ? 'meta.description' : 'meta.arbDescription']),
+    '%SEO_OG_DESCRIPTION%': escapeHtml(d[home ? 'meta.ogDescription' : 'meta.arbDescription']),
+    '%SEO_CANONICAL%': pageUrl(lang, page),
     '%SEO_LOCALE%': LOCALES[lang].replace('-', '_'),
     '%SEO_MANIFEST%': manifestPath(lang),
-    '<!--SEO_HREFLANG-->': hreflangTags(),
-    '<!--SEO_NOSCRIPT-->': noscriptBlock(lang),
+    '<!--SEO_HREFLANG-->': hreflangTags(page),
+    '<!--SEO_NOSCRIPT-->': home ? noscriptBlock(lang) : arbitrageNoscript(lang),
   }
   return Object.entries(fill).reduce((html, [token, value]) => html.split(token).join(value), template)
 }
@@ -94,15 +111,22 @@ function languagePages(): Plugin {
       order: 'post',
       handler(html, ctx) {
         template = html
-        // In dev the same index.html answers `/es/` too: render the language of the URL.
-        const first = (ctx.originalUrl ?? '/').split('?')[0].split('/')[1]
+        // In dev the same index.html answers `/es/` and `/es/arbitrage/` too: render the URL's language and page.
+        const path = (ctx.originalUrl ?? '/').split('?')[0]
+        const first = path.split('/')[1]
         const lang = LANGS.find(({ code }) => code === first)?.code ?? DEFAULT_LANG
-        return renderPage(html, lang)
+        return renderPage(html, lang, pageFromPath(path))
       },
     },
     closeBundle() {
       if (!isBuild || !template) return
       const baseManifest = JSON.parse(readFileSync(resolve(root, 'public/manifest.json'), 'utf8'))
+      // Every language's Arbitrage page: /arbitrage/index.html, /es/arbitrage/index.html...
+      for (const { code } of LANGS) {
+        const dir = resolve(outDir, pagePath(code, 'arbitrage').slice(1))
+        if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+        writeFileSync(resolve(dir, 'index.html'), renderPage(template, code, 'arbitrage'))
+      }
       for (const { code } of LANGS) {
         if (code === DEFAULT_LANG) continue
         const dir = resolve(outDir, code)

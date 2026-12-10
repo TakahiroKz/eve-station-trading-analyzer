@@ -151,6 +151,35 @@ npm --prefix frontend/app audit --audit-level=high
 npm --prefix frontend/app run build
 ```
 
+## Arbitraje: agregar una estación
+
+Las estaciones del módulo de arbitraje están en la tabla `arbitrage_stations` (no en el código). Para agregar una:
+
+1. **Obtener su ID.**
+   - NPC: buscar el nombre en `POST https://esi.evetech.net/latest/universe/ids/` (campo `stations`) y confirmar con
+     `GET /universe/stations/{id}/` (de ahí salen `system_id` y el dueño).
+   - Estructura: el ID aparece en el enlace de la estructura dentro del juego (o con
+     `GET /universe/structures/{id}/`, que pide un token con acceso).
+2. **Región y seguridad:** `GET /universe/systems/{system_id}/` (`security_status`, `constellation_id`) y
+   `GET /universe/constellations/{id}/` (`region_id`). Las estaciones NPC solo se calculan si su región es uno de los
+   mercados que se descargan (tabla `market`); si no, el job la omite y lo deja en el log.
+3. **Estructuras:** verificar que el personaje de servicio tiene acceso de docking y de mercado (fase 2, todavía sin
+   implementar: hoy el job las omite y lo deja en el log). `requires_auth = 1`.
+4. **Broker fee:** en estaciones NPC se calcula con las skills y los standings del jugador; `broker_fee_override`
+   (por ejemplo `0.015` = 1,5 %) lo fija para todos. En estructuras es obligatorio, porque lo decide su dueño.
+5. **Rol:** `source` (solo se compra ahí), `destination` (solo se vende ahí) o `both`.
+6. Insertar la fila, por ejemplo:
+
+   ```sql
+   INSERT INTO arbitrage_stations (station_id, slug, label, name, system_id, region_id, security, kind, is_hub, role,
+                                   broker_fee_override, requires_auth, enabled)
+   VALUES (60003754, 'perimeter', 'Perimeter', 'Perimeter II - Moon 1 - Caldari Navy Assembly Plant',
+           30000144, 10000002, 0.949, 'npc_station', 0, 'both', NULL, 0, 1);
+   ```
+
+   El cambio se aplica en el siguiente ciclo de mercado (cada 5 min); `enabled = 0` la saca y borra sus datos.
+   Diseño y limitaciones: [docs/ARBITRAJE_ESTACIONES_Y_ESTRUCTURAS.md](docs/ARBITRAJE_ESTACIONES_Y_ESTRUCTURAS.md).
+
 ## Documentación adicional
 
 - [OPERATIONS.md](OPERATIONS.md) — manual operativo día a día (comandos, logs, troubleshooting)
