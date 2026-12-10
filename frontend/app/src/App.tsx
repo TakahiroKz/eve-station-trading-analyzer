@@ -77,7 +77,10 @@ const DEFAULT_ORDER: Record<SortField, "asc" | "desc"> = {
 // The backend stores closed-order states in Spanish; these are the known values.
 const CLOSED_STATES = ["completada", "expirada", "cancelada", "cerrada"];
 
-const TAB_KEYS: Status[] = ["POTENCIAL", "POTENCIAL_SIN_ORDENES", "EN_OBSERVACION", "DESCARTADO"];
+const STATUS_TABS: Status[] = ["POTENCIAL", "POTENCIAL_SIN_ORDENES", "EN_OBSERVACION", "DESCARTADO"];
+/** "ALL" lists every item of the selected station, whatever its classification. */
+type Tab = Status | "ALL";
+const TAB_KEYS: Tab[] = [...STATUS_TABS, "ALL"];
 
 const PAGE_SIZE = 50;
 const TRACKED_REGION_ID = 10000002; // The Forge / Jita
@@ -186,7 +189,7 @@ export default function App() {
   const [market, setMarket] = useState<string>(readInitialMarket);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [tab, setTab] = useState<Status>("POTENCIAL");
+  const [tab, setTab] = useState<Tab>("POTENCIAL");
   const [filterForm, setFilterForm] = useState<FilterForm>(EMPTY_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<Partial<ItemFilters>>({});
   const [capital, setCapital] = useState<number | null>(readInitialCapital);
@@ -442,7 +445,7 @@ export default function App() {
     setError(null);
     api
       .items({
-        market, status: tab, ...appliedFilters, sort: sortField, order: sortOrder,
+        market, status: tab === "ALL" ? undefined : tab, ...appliedFilters, sort: sortField, order: sortOrder,
         limit: PAGE_SIZE, offset: page * PAGE_SIZE, capital: effectiveCapital ?? undefined, profile,
       })
       .then((res) => {
@@ -1001,7 +1004,13 @@ export default function App() {
             onClick={() => { setTab(key); setPage(0); }}
           >
             {t(`tab.${key}` as MessageKey)}
-            {summary && <span className="badge">{summary.counts[key] ?? 0}</span>}
+            {summary && (
+              <span className="badge">
+                {key === "ALL"
+                  ? STATUS_TABS.reduce((sum, s) => sum + (summary.counts[s] ?? 0), 0)
+                  : summary.counts[key] ?? 0}
+              </span>
+            )}
           </button>
         ))}
       </nav>
@@ -1205,6 +1214,9 @@ export default function App() {
               >
                 {item.name}
               </a>
+              {tab === "ALL" && (
+                <span className={`status-chip status-${item.status}`}>{t(`tab.${item.status}` as MessageKey)}</span>
+              )}
               <span className="row-sub">
                 {item.category_name ?? "—"} · {translateSpread(t, item.evaluacion_spread)}
               </span>

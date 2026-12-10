@@ -26,6 +26,7 @@ export const en = {
   "tab.POTENCIAL_SIN_ORDENES": "No orders",
   "tab.EN_OBSERVACION": "Under observation",
   "tab.DESCARTADO": "Discarded",
+  "tab.ALL": "All",
 
   "sort.volumen_diario_real": "Daily volume",
   "sort.roi": "ROI",

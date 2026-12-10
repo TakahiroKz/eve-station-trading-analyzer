@@ -63,6 +63,18 @@ def test_items_list_filters_by_status(client):
     assert body["items"][0]["name"] == "Tritanium"
 
 
+def test_items_list_without_status_returns_every_classification(client):
+    """The Screener "All" tab: no status filter, every item of the station with its own status."""
+    api_client, db_path = client
+    for type_id, status in ((34, "POTENCIAL"), (35, "POTENCIAL_SIN_ORDENES"), (36, "EN_OBSERVACION"), (37, "DESCARTADO")):
+        seed_item(db_path, type_id=type_id, name=f"Item {type_id}", status=status)
+
+    body = api_client.get("/api/items").json()
+
+    assert body["total"] == 4
+    assert {item["status"] for item in body["items"]} == {"POTENCIAL", "POTENCIAL_SIN_ORDENES", "EN_OBSERVACION", "DESCARTADO"}
+
+
 def test_items_list_rejects_an_unknown_sort_field(client):
     api_client, _ = client
     response = api_client.get("/api/items", params={"sort": "no_existe"})
