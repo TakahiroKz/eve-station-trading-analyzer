@@ -42,6 +42,8 @@ COPY notifications/ ./notifications/
 COPY reporting/ ./reporting/
 COPY scheduler/ ./scheduler/
 COPY storage/ ./storage/
+# Administración del personaje de servicio del arbitraje (docker compose run --rm engine-market python scripts/...).
+COPY scripts/service_character.py ./scripts/service_character.py
 
 COPY --from=frontend-builder /build/frontend/app/dist ./frontend/app/dist
 

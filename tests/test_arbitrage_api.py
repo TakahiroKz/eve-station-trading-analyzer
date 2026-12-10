@@ -172,13 +172,22 @@ def test_stations_endpoint_lists_enabled_stations_with_their_roles(market, clien
     conn.execute("UPDATE arbitrage_stations SET role = 'destination' WHERE slug = 'rens'")
     conn.execute("INSERT INTO arbitrage_stations (station_id, slug, label, name, kind, role, requires_auth) "
                  "VALUES (1035466617946, 'keepstar', 'Keepstar', 'Some Keepstar', 'structure', 'both', 1)")
+    conn.execute("INSERT INTO arbitrage_stations (station_id, slug, label, name, kind, role, requires_auth, "
+                 "broker_fee_override) VALUES (1035466617947, 'fortizar', 'Fortizar', 'Some Fortizar', 'structure', "
+                 "'both', 1, 0.01)")
+    conn.execute("INSERT INTO arbitrage_stations (station_id, slug, label, name, kind, role, requires_auth, "
+                 "broker_fee_override, unavailable_since, unavailable_reason) VALUES (1035466617948, 'astra', 'Astra', "
+                 "'Some Astrahus', 'structure', 'both', 1, 0.01, '2026-12-10T00:00:00+00:00', '403')")
     conn.commit()
     conn.close()
     stations = {s["slug"]: s for s in market.get("/api/arbitrage/stations").json()["stations"]}
     assert list(stations)[:4] == ["jita", "amarr", "dodixie", "rens"] and "hek" not in stations
     assert stations["jita"]["label"] == "Jita" and stations["jita"]["available"] is True
     assert stations["rens"]["source"] is False and stations["rens"]["destination"] is True
-    assert stations["keepstar"]["available"] is False
+    assert stations["keepstar"]["available"] is False             # sin broker fee fijo
+    assert stations["fortizar"]["available"] is True
+    assert stations["astra"]["available"] is False                # sin acceso (403)
+    assert all("token" not in key and "character" not in key for s in stations.values() for key in s)
 
 
 def test_disabled_station_is_rejected_and_override_is_used(market, client):

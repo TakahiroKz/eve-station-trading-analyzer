@@ -267,7 +267,24 @@ CREATE TABLE IF NOT EXISTS arbitrage_stations (
     role                TEXT NOT NULL DEFAULT 'both' CHECK (role IN ('source', 'destination', 'both')),
     broker_fee_override REAL CHECK (broker_fee_override IS NULL OR (broker_fee_override >= 0 AND broker_fee_override < 1)),
     requires_auth       INTEGER NOT NULL DEFAULT 0 CHECK (requires_auth IN (0, 1)),
-    enabled             INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
+    enabled             INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    -- Estructuras: cuándo y por qué la ESI dejó de dar su mercado (403 sin acceso, 404 no existe). Se reintenta cada
+    -- hora; mientras tanto no se calcula ni se muestra. NULL = disponible.
+    unavailable_since   TEXT,
+    unavailable_reason  TEXT
+);
+
+-- Personaje de servicio (una sola fila): lee el mercado de las estructuras con esi-markets.structure_markets.v1.
+-- Lo autoriza el administrador con scripts/service_character.py; nunca es un visitante. El refresh token va cifrado
+-- (storage/token_crypto.py, AES-256-GCM con USERS_ENC_KEYS y el character_id como dato asociado) y no sale por la API.
+CREATE TABLE IF NOT EXISTS service_character (
+    character_id      INTEGER PRIMARY KEY,
+    name              TEXT NOT NULL,
+    refresh_token_enc BLOB NOT NULL,
+    scopes            TEXT NOT NULL,
+    authorized_at     TEXT NOT NULL,
+    last_refresh_at   TEXT,
+    last_error        TEXT
 );
 
 CREATE TABLE IF NOT EXISTS arbitrage_opportunities (

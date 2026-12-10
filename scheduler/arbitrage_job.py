@@ -27,12 +27,22 @@ from analytics.arbitrage import (
     MODE_INSTANT, MODE_ORDER, Order, match_instant, match_order, max_order_units, undercut_price,
 )
 from finance.arbitrage_fees import ArbitrageFees, lowest_fees
+from ingestion.service_character import ServiceCharacterError, access_token
+from ingestion.structure_markets import (
+    ErrorBudget,
+    ServiceTokenRejected,
+    StructureNotFound,
+    StructureUnavailable,
+    fetch_structure_orders,
+)
 from storage.arbitrage_stations import broker_overrides, load_stations, pairs, plan_stations
 from storage.db import get_app_settings_dict, get_connection
 
 logger = logging.getLogger(__name__)
 
 SLOW_JOB_SECONDS = 60.0
+# Por debajo de este X-Esi-Error-Limit-Remain se dejan las estructuras que falten para el próximo ciclo.
+ERROR_LIMIT_FLOOR = 20
 
 
 @dataclass(frozen=True, slots=True)       # ~550.000 en memoria por ciclo: slots las deja en una fracción
@@ -62,8 +72,9 @@ def station_orders(orders: list[dict], station_ids) -> dict[int, list[HubOrder]]
 class StationSink:
     """Recoge, mercado por mercado, las órdenes de las estaciones de arbitraje de esa región (``plan.by_market``)."""
 
-    def __init__(self, by_market: dict[str, list[int]]):
+    def __init__(self, by_market: dict[str, list[int]], structures: tuple[int, ...] = ()):
         self.by_market = by_market
+        self.structures = structures             # su mercado se pide aparte (collect_structures)
         self.orders: dict[int, list[HubOrder]] = {}
 
     def collect(self, market_id: str, orders: list[dict]) -> None:
@@ -84,7 +95,79 @@ def build_station_sink(db_path: str, markets) -> StationSink:
         stations = load_stations(conn)
     finally:
         conn.close()
-    return StationSink(plan_stations(stations, [(m.market_id, m.region_id) for m in markets]).by_market)
+    plan = plan_stations(stations, [(m.market_id, m.region_id) for m in markets])
+    return StationSink(plan.by_market, plan.structures)
+
+
+def _mark(db_path: str, station_id: int, reason: str | None) -> None:
+    """reason=None: disponible otra vez. Con motivo: no disponible desde ahora (se reintenta en una hora)."""
+    conn = get_connection(db_path)
+    try:
+        if reason is None:
+            conn.execute("UPDATE arbitrage_stations SET unavailable_since = NULL, unavailable_reason = NULL "
+                         "WHERE station_id = ? AND unavailable_since IS NOT NULL", (station_id,))
+        else:
+            conn.execute("UPDATE arbitrage_stations SET unavailable_since = ?, unavailable_reason = ? "
+                         "WHERE station_id = ?", (datetime.now(timezone.utc).isoformat(timespec="seconds"), reason,
+                                                  station_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def collect_structures(client, db_path: str, sink: StationSink, *, token_fn=access_token,
+                       fetch=fetch_structure_orders) -> dict[str, int]:
+    """Pide el mercado de cada estructura del plan con el token del personaje de servicio y lo deja en el sink.
+
+    - Sin personaje de servicio (o token inválido): se omiten todas, con un solo aviso.
+    - 403/404: la estructura queda no disponible (se reintenta en una hora); el resto sigue.
+    - Error de red u otro HTTP: se omite este ciclo y conserva su cálculo anterior (como un mercado que falló).
+    - Si el límite de errores de la ESI baja de ERROR_LIMIT_FLOOR, las que falten esperan al próximo ciclo.
+    """
+    summary = {"fetched": 0, "unavailable": 0, "skipped": 0}
+    if not sink.structures:
+        return summary
+    try:
+        token = token_fn(db_path)
+    except ServiceCharacterError as exc:
+        logger.warning("Arbitraje: se omiten %d estructuras: %s", len(sink.structures), exc)
+        summary["skipped"] = len(sink.structures)
+        return summary
+    budget = ErrorBudget()
+    for i, structure_id in enumerate(sink.structures):
+        if budget.low(ERROR_LIMIT_FLOOR):
+            left = len(sink.structures) - i
+            logger.warning("Arbitraje: límite de errores ESI bajo (%s); %d estructuras quedan para el próximo ciclo",
+                           budget.remain, left)
+            summary["skipped"] += left
+            break
+        try:
+            orders = fetch(client, structure_id, token, budget)
+        except StructureUnavailable:
+            _mark(db_path, structure_id, "403: sin acceso de docking o de mercado")
+            logger.warning("Arbitraje: sin acceso al mercado de la estructura %s (403); reintento en 1 h", structure_id)
+            summary["unavailable"] += 1
+            continue
+        except StructureNotFound:
+            _mark(db_path, structure_id, "404: la estructura no existe")
+            logger.warning("Arbitraje: la estructura %s no existe (404); reintento en 1 h", structure_id)
+            summary["unavailable"] += 1
+            continue
+        except ServiceTokenRejected:
+            logger.error("Arbitraje: la ESI rechazó el token del personaje de servicio (401); se omiten las estructuras")
+            summary["skipped"] += len(sink.structures) - i
+            break
+        except Exception as exc:                                   # red, 5xx agotados, JSON roto...
+            logger.warning("Arbitraje: fallo al leer la estructura %s (%s); conserva su cálculo anterior",
+                           structure_id, type(exc).__name__)
+            summary["skipped"] += 1
+            continue
+        sink.orders.update(station_orders(orders, [structure_id]))
+        _mark(db_path, structure_id, None)
+        summary["fetched"] += 1
+    logger.info("Arbitraje: estructuras leídas %d, no disponibles %d, omitidas %d", summary["fetched"],
+                summary["unavailable"], summary["skipped"])
+    return summary
 
 
 Books = dict[int, dict[tuple[int, bool], list[HubOrder]]]     # station → (type_id, is_buy) → órdenes
@@ -196,9 +279,10 @@ def run_arbitrage(db_path: str, collected: dict[int, list[HubOrder]], now: datet
     try:
         enabled = load_stations(conn)
         markets = [(r[0], r[1]) for r in conn.execute("SELECT market_id, region_id FROM market")]
-        market_of = plan_stations(enabled, markets).market_of
+        market_of = plan_stations(enabled, markets, log=False).market_of
         stations = sorted(s for s in collected if s in market_of)        # habilitadas y en una región conocida
-        _drop_disabled(conn, [s.station_id for s in enabled])
+        # Se conservan los datos de las estaciones disponibles; los de deshabilitadas o estructuras sin acceso se borran.
+        _drop_disabled(conn, [s.station_id for s in enabled if s.available])
         if len(stations) < 2:
             conn.commit()
             logger.info("Arbitraje: menos de 2 estaciones con datos este ciclo; nada que calcular")
@@ -248,7 +332,8 @@ def run_arbitrage(db_path: str, collected: dict[int, list[HubOrder]], now: datet
 
 
 def _drop_disabled(conn, enabled_ids: list[int]) -> None:
-    """Borra órdenes y oportunidades de estaciones que ya no están habilitadas (o se borraron de la tabla)."""
+    """Borra órdenes y oportunidades de estaciones que ya no están disponibles (deshabilitadas, borradas o
+    estructuras sin acceso)."""
     marks = ",".join("?" * len(enabled_ids)) or "NULL"
     conn.execute(f"DELETE FROM hub_order WHERE station_id NOT IN ({marks})", enabled_ids)
     conn.execute(f"DELETE FROM arbitrage_opportunities WHERE origin_station_id NOT IN ({marks}) "

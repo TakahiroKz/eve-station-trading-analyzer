@@ -93,7 +93,7 @@ def _load_generation() -> Generation:
         with _lock:
             if _generation is not None and _generation.key == key:
                 return _generation
-        stations = load_stations(conn)
+        stations = [s for s in load_stations(conn) if s.available]   # sin estructuras sin acceso ni sin broker fee
         enabled = {s.station_id for s in stations}
         candidates = [
             Candidate(r["mode"], r["origin_station_id"], r["dest_station_id"], r["type_id"], r["name"] or f"type_{r['type_id']}",
@@ -235,8 +235,9 @@ def _fees_out(gen: Generation, fees: ArbitrageFees) -> dict:
 
 @router.get("/api/arbitrage/stations")
 def arbitrage_stations(response: Response):
-    """Estaciones habilitadas, para los filtros de origen y destino. ``available`` = se calculan hoy (las estructuras
-    esperan la fase 2); ``source``/``destination`` dicen en qué filtro puede aparecer cada una."""
+    """Estaciones habilitadas, para los filtros de origen y destino. ``available`` = se calculan ahora (una estructura
+    necesita broker fee fijo y acceso del personaje de servicio); ``source``/``destination`` dicen en qué filtro
+    puede aparecer cada una. Nunca expone nada del personaje de servicio."""
     response.headers.update(PUBLIC_CACHE)
     conn = _db()
     try:
@@ -247,7 +248,7 @@ def arbitrage_stations(response: Response):
         {"station_id": s.station_id, "slug": s.slug, "label": s.label, "name": s.name, "system_id": s.system_id,
          "region_id": s.region_id, "security": s.security, "kind": s.kind, "is_hub": s.is_hub, "role": s.role,
          "source": s.is_source, "destination": s.is_destination, "broker_fee_override": s.broker_fee_override,
-         "available": s.kind == "npc_station"}
+         "available": s.available}
         for s in stations
     ]}
 

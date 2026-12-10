@@ -1,8 +1,8 @@
 # Arbitraje: estaciones adicionales y estructuras de jugadores
 
-**Estado (2026-12-10):** la preparación está **implementada**: tabla, pares por rol, broker fee por estación, columnas de
-ruta, `GET /api/arbitrage/stations` y filtros del front. **Sin implementar, solo diseño:** la descarga de
-estructuras (fase 2, abajo) y el cálculo de rutas. El requerimiento del dueño se copia tal cual.
+**Estado (2026-12-10):** fase 1 (tabla, pares por rol, broker fee por estación, columnas de ruta,
+`GET /api/arbitrage/stations`, filtros del front) y **fase 2 (estructuras con el personaje de servicio) implementadas**.
+Sin implementar: el cálculo de rutas (las columnas siguen vacías). El requerimiento del dueño se copia tal cual.
 
 ---
 
@@ -40,7 +40,7 @@ estructuras (fase 2, abajo) y el cálculo de rutas. El requerimiento del dueño 
 - El filtro de estaciones se arma a partir de GET /api/arbitrage/stations (lista de estaciones habilitadas),
   no de una lista fija en el código.
 
-## Fase 2: estructuras de jugadores (solo diseño, sin implementar)
+## Fase 2: estructuras de jugadores (requerimiento)
 - Diseña un fetcher `fetch_structure_orders(structure_id, token)` que use GET /markets/structures/{structure_id}
   con el scope `esi-markets.structure_markets.v1`, paginado, y que maneje: 403 (sin acceso de docking → marcar la
   estación como no disponible y loguear), 404 y los límites de error de la ESI.
@@ -75,7 +75,26 @@ Detalles:
 - `finance/hubs.py` sigue existiendo: tiene la corporación y la facción dueñas de cada hub, que el perfil EF-02 usa
   para los standings.
 
-## Diseño de la fase 2: `fetch_structure_orders(structure_id, token)` (sin implementar)
+## Implementación de la fase 2
+
+| Pieza | Dónde |
+|---|---|
+| `fetch_structure_orders(client, structure_id, token, budget)`: páginas, 403/404/401, límite de errores | `ingestion/structure_markets.py` |
+| Personaje de servicio: guardado cifrado, refresh con rotación, verificación de firma, personaje y scope | `ingestion/service_character.py`, tabla `service_character` |
+| Login por pegado de URL, `status`, `check <id>`, `remove` | `scripts/service_character.py` |
+| Paso del ciclo tras las regiones: `collect_structures` | `scheduler/arbitrage_job.py`, llamado desde `scheduler/run.py` |
+| Estructuras no disponibles (`unavailable_since`/`unavailable_reason`), reintento cada hora | `storage/arbitrage_stations.py` |
+
+Diferencias con el diseño de abajo:
+
+- Se eligió `unavailable_since` (y no `enabled = 0`) para no perder la configuración; mientras dura, la estructura no
+  se calcula, la API no la acepta y sus datos se borran.
+- Un fallo de red o un 5xx no la marca como no disponible: conserva su cálculo anterior, como un mercado que falló.
+- La app SSO es la del dueño (`ESI_SSO_*`); `SERVICE_SSO_CLIENT_ID/SECRET/CALLBACK_URL` permiten usar otra.
+- El login no levanta un servidor local: el administrador pega la URL de callback (sirve dentro del contenedor en la VM).
+- El access token vive en memoria durante el ciclo; nunca se escribe ni se registra en el log.
+
+## Diseño original de la fase 2
 
 **Endpoint:** `GET /markets/structures/{structure_id}/?page=N`, con `Authorization: Bearer <access token>` y el scope
 `esi-markets.structure_markets.v1`. Paginado con `X-Pages`, igual que `/markets/{region_id}/orders/`. Las órdenes

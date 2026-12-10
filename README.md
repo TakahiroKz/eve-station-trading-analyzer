@@ -163,8 +163,19 @@ Las estaciones del módulo de arbitraje están en la tabla `arbitrage_stations` 
 2. **Región y seguridad:** `GET /universe/systems/{system_id}/` (`security_status`, `constellation_id`) y
    `GET /universe/constellations/{id}/` (`region_id`). Las estaciones NPC solo se calculan si su región es uno de los
    mercados que se descargan (tabla `market`); si no, el job la omite y lo deja en el log.
-3. **Estructuras:** verificar que el personaje de servicio tiene acceso de docking y de mercado (fase 2, todavía sin
-   implementar: hoy el job las omite y lo deja en el log). `requires_auth = 1`.
+3. **Estructuras:** hace falta el personaje de servicio (una vez) y que tenga acceso de docking y de mercado:
+
+   - La app SSO del dueño (`ESI_SSO_CLIENT_ID`) debe tener habilitado el scope `esi-markets.structure_markets.v1`
+     en developers.eveonline.com.
+   - En la VM, `cd ~/app` y autorizar el personaje (pega la URL a la que EVE te redirige; el token se guarda
+     cifrado):
+     `docker compose run --rm engine-market python scripts/service_character.py login`
+   - Probar el acceso antes de habilitarla:
+     `docker compose run --rm engine-market python scripts/service_character.py check <structure_id>`
+   - `status` muestra el personaje, el último refresh y el último error; `remove` lo borra.
+   - Fila con `kind = 'structure'`, `requires_auth = 1` y `broker_fee_override` (sin él no se calcula).
+   - Si la ESI responde 403 (sin acceso) o 404 (no existe), la estructura queda no disponible (`unavailable_since`,
+     `unavailable_reason`), sus datos se borran y se reintenta cada hora.
 4. **Broker fee:** en estaciones NPC se calcula con las skills y los standings del jugador; `broker_fee_override`
    (por ejemplo `0.015` = 1,5 %) lo fija para todos. En estructuras es obligatorio, porque lo decide su dueño.
 5. **Rol:** `source` (solo se compra ahí), `destination` (solo se vende ahí) o `both`.
