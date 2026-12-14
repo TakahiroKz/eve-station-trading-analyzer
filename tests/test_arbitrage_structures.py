@@ -163,6 +163,27 @@ def test_fetch_maps_access_errors(status, error):
     assert budget.remain == 55                                  # el error también cuenta para el límite
 
 
+class _ShrinkingClient(FakeClient):
+    """Dice que hay `announced` páginas, pero desde la página `gone` responde 404."""
+
+    def __init__(self, announced, gone):
+        super().__init__(pages=[[_order(KEEPSTAR, False, p)] for p in range(1, announced + 1)])
+        self.gone = gone
+
+    def _get(self, path, params=None, headers=None):
+        self.status = 404 if params["page"] >= self.gone else 200
+        return super()._get(path, params, headers)
+
+
+def test_fetch_takes_a_missing_last_page_as_the_end_of_the_book():
+    assert len(fetch_structure_orders(_ShrinkingClient(3, gone=3), KEEPSTAR, "tok")) == 2
+
+
+def test_a_missing_middle_page_is_an_error_but_not_a_nonexistent_structure():
+    with pytest.raises(httpx.HTTPStatusError):
+        fetch_structure_orders(_ShrinkingClient(3, gone=2), KEEPSTAR, "tok")
+
+
 def test_other_http_errors_propagate():
     with pytest.raises(httpx.HTTPStatusError):
         fetch_structure_orders(FakeClient(status=502), KEEPSTAR, "tok")

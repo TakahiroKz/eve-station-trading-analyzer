@@ -1,3 +1,4 @@
+import logging
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -6,6 +7,16 @@ import httpx
 
 DEFAULT_BASE_URL = "https://esi.evetech.net/latest"
 DEFAULT_ORDERS_WORKERS = 8
+TRANSPORT_RETRIES = 2            # reintentos ante timeout o corte de conexión (cada uno puede costar el timeout entero)
+MISSING_TAIL_SHARE = 0.01        # páginas finales que pueden faltar (404) sin dar la descarga por fallida; mínimo 1
+
+logger = logging.getLogger(__name__)
+
+
+def missing_tail_limit(total_pages: int) -> int:
+    """Cuántas páginas del final pueden responder 404. El libro cambia durante la descarga: si se acorta entre la
+    página 1 (que dice cuántas hay) y las últimas, estas dejan de existir. Es el final de la lista, no un fallo."""
+    return max(1, int(total_pages * MISSING_TAIL_SHARE))
 
 
 class EsiClient:
@@ -46,7 +57,13 @@ class EsiClient:
         attempt = 0
         while True:
             attempt += 1
-            response = self._client.get(url, params=params, headers=headers)
+            try:
+                response = self._client.get(url, params=params, headers=headers)
+            except httpx.TransportError:
+                if attempt > min(self.max_retries, TRANSPORT_RETRIES):
+                    raise
+                time.sleep(2 ** attempt)
+                continue
 
             remain = response.headers.get("X-Esi-Error-Limit-Remain")
             reset = response.headers.get("X-Esi-Error-Limit-Reset")
@@ -71,8 +88,14 @@ class EsiClient:
         """GET /markets/{region_id}/types/ — tipos con órdenes activas en la región."""
         type_ids: list[int] = []
         page = 1
+        total_pages = 1
         while True:
-            response = self._get(f"/markets/{region_id}/types/", params={"page": page})
+            try:
+                response = self._get(f"/markets/{region_id}/types/", params={"page": page})
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 404 and page > 1 and page == total_pages:
+                    break                       # la lista se acortó durante la descarga
+                raise
             type_ids.extend(response.json())
             total_pages = int(response.headers.get("X-Pages", 1))
             if page >= total_pages:
@@ -97,19 +120,36 @@ class EsiClient:
         if total_pages <= 1:
             return orders
 
-        def fetch(page: int) -> list[dict]:
-            return self._get(path, params={**base_params, "page": page}).json()
+        def fetch(page: int) -> list[dict] | httpx.HTTPStatusError:
+            try:
+                return self._get(path, params={**base_params, "page": page}).json()
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 404:
+                    return exc                  # se decide abajo: final de la lista o fallo
+                raise
 
         remaining = range(2, total_pages + 1)
         workers = min(self.orders_workers, len(remaining))
         if workers <= 1:
-            for page in remaining:
-                orders.extend(fetch(page))
+            pages = [fetch(page) for page in remaining]
         else:
             # `map` devuelve los resultados en el orden de las páginas, aunque lleguen desordenados.
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                for page_orders in pool.map(fetch, remaining):
-                    orders.extend(page_orders)
+                pages = list(pool.map(fetch, remaining))
+
+        missing = 0
+        while pages and isinstance(pages[-1], httpx.HTTPStatusError):
+            last_error = pages.pop()
+            missing += 1
+        if missing > missing_tail_limit(total_pages):
+            raise last_error
+        for page_orders in pages:
+            if isinstance(page_orders, httpx.HTTPStatusError):
+                raise page_orders               # un hueco en medio no es el final de la lista
+            orders.extend(page_orders)
+        if missing:
+            logger.info("El libro de la región %s se acortó durante la descarga: %d de %d páginas ya no existen",
+                        region_id, missing, total_pages)
         return orders
 
     def get_history(self, region_id: int, type_id: int) -> list[dict]:

@@ -44,6 +44,7 @@ def fetch_structure_orders(client, structure_id: int, token: str, budget: ErrorB
     headers = {"Authorization": f"Bearer {token}"}
     orders: list[dict] = []
     page = 1
+    total_pages = 1
     while True:
         try:
             response = client._get(f"/markets/structures/{structure_id}/", params={"page": page}, headers=headers)
@@ -52,6 +53,10 @@ def fetch_structure_orders(client, structure_id: int, token: str, budget: ErrorB
             code = exc.response.status_code
             if code == 403:
                 raise StructureUnavailable(structure_id) from exc
+            if code == 404 and page > 1:
+                if page == total_pages:
+                    return orders              # el libro se acortó durante la descarga: la estructura sí existe
+                raise
             if code == 404:
                 raise StructureNotFound(structure_id) from exc
             if code == 401:
@@ -59,6 +64,7 @@ def fetch_structure_orders(client, structure_id: int, token: str, budget: ErrorB
             raise
         budget.see(response)
         orders.extend(response.json())
-        if page >= int(response.headers.get("X-Pages", 1)):
+        total_pages = int(response.headers.get("X-Pages", 1))
+        if page >= total_pages:
             return orders
         page += 1

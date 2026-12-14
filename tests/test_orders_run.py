@@ -264,3 +264,58 @@ def test_check_character_orders_closes_an_order_as_cancelled_per_esi_history(tmp
     closed = conn.execute("SELECT * FROM character_order_closed").fetchone()
     conn.close()
     assert closed["final_state"] == "cancelada"
+
+
+def test_no_esi_call_happens_while_a_write_transaction_is_open(tmp_path, monkeypatch):
+    """Con la ESI lenta, escribir entre llamadas dejaba la base bloqueada minutos (2026-12-10 11:07)."""
+    db_path = str(tmp_path / "test.db")
+    init_db(db_path)
+
+    def assert_writable():
+        other = sqlite3.connect(db_path, timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+        finally:
+            other.close()
+
+    def order(order_id, remain):
+        return {"order_id": order_id, "type_id": 34, "region_id": 10000002, "is_buy_order": False, "price": 10.0,
+                "volume_remain": remain, "volume_total": 100, "issued": "2026-12-01T00:00:00Z"}
+
+    class Client:
+        orders = [order(1, 100), order(2, 100), order(3, 100)]
+
+        def get_character_orders(self, character_id, access_token):
+            return self.orders
+
+        def get_orders(self, region_id, order_type, type_id):
+            assert_writable()
+            return [{"order_id": 1, "price": 10.0}]
+
+        def get_character_order_history(self, character_id, access_token):
+            assert_writable()
+            return []
+
+    def wallet():
+        assert_writable()
+        return 5.0
+
+    conn = get_connection(db_path)
+    conn.execute("INSERT INTO item_type (type_id, name) VALUES (34, 'Tritanium')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr("scheduler.orders_run.get_valid_session", lambda: ("tok", 1))
+    monkeypatch.setattr("scheduler.orders_run.get_current_wallet_balance", wallet)
+
+    client = Client()
+    check_character_orders(client, db_path, notify=False)
+    client.orders = [order(1, 60), order(2, 50)]          # two sale fills (wallet read) and one closed order
+    check_character_orders(client, db_path, notify=False)
+
+    conn = get_connection(db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM character_order_fill").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM character_order_closed").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM character_order").fetchone()[0] == 2
+    finally:
+        conn.close()
