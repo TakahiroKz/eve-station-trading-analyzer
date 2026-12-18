@@ -397,8 +397,11 @@ def items_index() -> HTMLResponse:
                        '<script src="/items-filter.js" defer></script>\n'))
 
 
-def _hubs_section(name: str, hubs) -> tuple[str, str]:
+def _hubs_section(name: str, hubs, links: dict[str, str] | None = None) -> tuple[str, str]:
     """The "prices across the trade hubs" table of an item page and a one-sentence summary.
+
+    `links` maps a hub to the URL its name points to (the item's own page in that hub, when there is
+    one); hubs without an entry link to the hub's landing page.
 
     Only hubs whose data is fresh (see HUB_MAX_AGE) show numbers; the others show "—" so the page
     never publishes stale prices. The sentence compares the fresh hubs and is empty when fewer
@@ -407,7 +410,8 @@ def _hubs_section(name: str, hubs) -> tuple[str, str]:
     fresh = []
     for hub in hubs:
         has_data = hub["status"] is not None and is_fresh(hub["last_evaluated_at"])
-        hub_link = f'<a href="/{_e(hub["market_id"])}/">{_e(hub["name"])}</a>'
+        href = (links or {}).get(hub["market_id"], f"/{hub['market_id']}/")
+        hub_link = f'<a href="{_e(href)}">{_e(hub["name"])}</a>'
         if not has_data:
             rows.append(f"<tr><td>{hub_link}</td>" + '<td class="num">—</td>' * 6 + "</tr>")
             continue
@@ -457,6 +461,56 @@ def _hubs_section(name: str, hubs) -> tuple[str, str]:
     return table, sentence
 
 
+def item_facts(row, snapshot) -> dict:
+    """Facts of one item in one hub (an item_status row plus its latest market_snapshot): the HTML
+    rows of the facts table and the values the page summary reuses. Shared by the Jita item page
+    and the per-market item pages."""
+    status = row["status"]
+    status_label = STATUS_EN.get(status, status)
+    spread_label = SPREAD_EN.get(row["evaluacion_spread"], row["evaluacion_spread"])
+    liquidity_label = LIQUIDITY_EN.get(row["liquidez"], row["liquidez"])
+    roi_class = "pos" if (row["roi"] or 0) >= 0 else "neg"
+    priced = bool(row["best_buy"] and row["best_sell"])
+    roi_value, spread_value = (row["roi"], row["spread_bruto"]) if priced else (None, None)
+    volume = row["avg_daily_volume_7d"]
+    trades = row["avg_daily_order_count_7d"]
+
+    # Each value is already HTML-safe: plain text goes through _e(), markup is literal.
+    facts = [
+        ("Classification", _e(status_label)),
+        ("Best buy price", _e(_isk(row["best_buy"]))),
+        ("Best sell price", _e(_isk(row["best_sell"]))),
+        ("ROI", f'<span class="{roi_class}">{_e(_pct(roi_value))}</span>'),
+        ("Gross spread", _e(_pct(spread_value))),
+        ("Spread rating", _e(spread_label)),
+        ("Liquidity", _e(liquidity_label)),
+        ("Average daily volume (7 days)", _e(f"{volume:,.0f} units" if volume is not None else "—")),
+        ("Trades per day (7 days)", _e(f"{trades:.1f}" if trades is not None else "—")),
+    ]
+    if snapshot:
+        facts += [
+            ("Active buy orders", _e(f"{snapshot['buy_order_count']:,}")),
+            ("Active sell orders", _e(f"{snapshot['sell_order_count']:,}")),
+        ]
+    evaluated = row["last_evaluated_at"] or ""
+    evaluated_html = ""
+    if evaluated:
+        shown = evaluated[:16].replace("T", " ")
+        evaluated_html = (
+            f'<p class="muted">Last evaluated <time datetime="{_e(evaluated)}">{_e(shown)} UTC</time>. '
+            "The market engine refreshes prices and calculations every 5 minutes.</p>"
+        )
+    return {
+        "status_label": status_label,
+        "blurb": UNEVALUATED_BLURB.get(row["reason"] or "", STATUS_BLURB.get(status, "")),
+        "roi_class": roi_class,
+        "roi_value": roi_value,
+        "trades": trades,
+        "table": "".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in facts),
+        "evaluated_html": evaluated_html,
+    }
+
+
 @router.get("/items/{item_ref}", response_class=HTMLResponse, include_in_schema=False)
 def item_page(item_ref: str):
     match = re.match(r"^(\d+)(?:-.*)?$", item_ref)
@@ -497,6 +551,8 @@ def item_page(item_ref: str):
             "WHERE m.enabled = 1 ORDER BY m.sort_order, m.market_id",
             (type_id,),
         ).fetchall()
+        from backend.api.market_item_pages import hub_item_links  # lazy: that module imports this one
+        hub_links = hub_item_links(conn, type_id, row["name"])
     finally:
         conn.close()
 
@@ -505,36 +561,10 @@ def item_page(item_ref: str):
         return RedirectResponse(canonical_path, status_code=301)
 
     name = row["name"]
-    status = row["status"]
-    status_label = STATUS_EN.get(status, status)
-    spread_label = SPREAD_EN.get(row["evaluacion_spread"], row["evaluacion_spread"])
-    liquidity_label = LIQUIDITY_EN.get(row["liquidez"], row["liquidez"])
-    roi_class = "pos" if (row["roi"] or 0) >= 0 else "neg"
-    priced = bool(row["best_buy"] and row["best_sell"])
-    roi_value, spread_value = (row["roi"], row["spread_bruto"]) if priced else (None, None)
-    blurb = UNEVALUATED_BLURB.get(row["reason"] or "", STATUS_BLURB.get(status, ""))
-    evaluated = row["last_evaluated_at"] or ""
-    volume = row["avg_daily_volume_7d"]
-    trades = row["avg_daily_order_count_7d"]
-
-    # Each value is already HTML-safe: plain text goes through _e(), markup is literal.
-    facts = [
-        ("Classification", _e(status_label)),
-        ("Best buy price", _e(_isk(row["best_buy"]))),
-        ("Best sell price", _e(_isk(row["best_sell"]))),
-        ("ROI", f'<span class="{roi_class}">{_e(_pct(roi_value))}</span>'),
-        ("Gross spread", _e(_pct(spread_value))),
-        ("Spread rating", _e(spread_label)),
-        ("Liquidity", _e(liquidity_label)),
-        ("Average daily volume (7 days)", _e(f"{volume:,.0f} units" if volume is not None else "—")),
-        ("Trades per day (7 days)", _e(f"{trades:.1f}" if trades is not None else "—")),
-    ]
-    if snapshot:
-        facts += [
-            ("Active buy orders", _e(f"{snapshot['buy_order_count']:,}")),
-            ("Active sell orders", _e(f"{snapshot['sell_order_count']:,}")),
-        ]
-    table = "".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in facts)
+    facts = item_facts(row, snapshot)
+    status_label, blurb, roi_class = facts["status_label"], facts["blurb"], facts["roi_class"]
+    roi_value, trades, table = facts["roi_value"], facts["trades"], facts["table"]
+    evaluated_html = facts["evaluated_html"]
 
     category_line = ""
     if row["category_name"]:
@@ -551,15 +581,8 @@ def item_page(item_ref: str):
             f'<div class="cat-head" style="margin-top:28px"><h2>More {_e(row["category_name"])} '
             f'items</h2></div><ul class="grid">{links}</ul>'
         )
-    evaluated_html = ""
-    if evaluated:
-        shown = evaluated[:16].replace("T", " ")
-        evaluated_html = (
-            f'<p class="muted">Last evaluated <time datetime="{_e(evaluated)}">{_e(shown)} UTC</time>. '
-            "The market engine refreshes prices and calculations every 5 minutes.</p>"
-        )
 
-    hubs_html, hubs_sentence = _hubs_section(name, hubs)
+    hubs_html, hubs_sentence = _hubs_section(name, hubs, hub_links)
     summary = (
         f"{_e(name)} is currently classified as <strong>{_e(status_label)}</strong> for station "
         f"trading in The Forge (Jita): {_e(blurb)} {_e(_book_sentence(row['best_buy'], row['best_sell']))}"
@@ -775,6 +798,8 @@ def sitemap() -> Response:
         url(f"{BASE_URL}{item_path(r['type_id'], r['name'])}", lastmod(status_changed.get(r["type_id"])))
         for r in rows
     ]
+    from backend.api.market_item_pages import sitemap_market_item_urls  # lazy, same reason
+    parts += sitemap_market_item_urls(url, lastmod)
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '

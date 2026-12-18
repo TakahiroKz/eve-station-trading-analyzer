@@ -73,16 +73,17 @@ def test_stale_hub_data_is_not_published(client):
     assert "Right now" not in page  # only one hub with fresh data: no comparison sentence
 
 
-def test_market_page_links_items_that_are_jita_candidates_only(client):
+def test_market_page_links_its_top_items_to_their_market_pages(client):
     http, db_path = client
     seed_item(db_path, 34, "Tritanium", "POTENCIAL")  # candidate in Jita
     _hub_row(db_path, "amarr", 34, trades=500.0)
-    _hub_row(db_path, "amarr", 35, trades=400.0)  # only in Amarr: no item page to link to
+    _hub_row(db_path, "amarr", 35, trades=400.0)  # only in Amarr: it still has its Amarr page
 
     page = http.get("/amarr/").text
 
-    assert 'href="/items/34-tritanium"' in page
-    assert "/items/35-" not in page
+    assert 'href="/amarr/items/34-tritanium"' in page  # phase 2: the Amarr page, not Jita's
+    assert 'href="/amarr/items/35-' in page
+    assert 'href="/items/35-' not in page
 
 
 def test_summary_ignores_the_roi_of_hubs_that_do_not_classify_the_item_as_candidate(client):

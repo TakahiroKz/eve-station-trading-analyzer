@@ -60,7 +60,7 @@ def test_inactive_market_is_404_and_noindex(client):
     assert '<meta name="robots" content="noindex">' in response.text
 
 
-def test_active_market_lists_its_top_items_without_item_links(client):
+def test_active_market_lists_its_top_items_with_links_to_their_market_pages(client):
     http, db_path = client
     _enable(db_path, "amarr")
     _seed_market_item(db_path, "amarr", 34, "Tritanium", trades=50)
@@ -72,7 +72,9 @@ def test_active_market_lists_its_top_items_without_item_links(client):
     assert "Domain" in page
     assert page.index("Pyerite") < page.index("Tritanium")  # ranked by trades per day
     assert "Mexallon" not in page  # not an indexable status
-    assert "/items/" not in page  # no Jita row, so no item page to link to
+    assert '<a href="/amarr/items/35-pyerite">Pyerite</a>' in page  # its Amarr page (phase 2)
+    assert 'href="/amarr/items"' in page  # the index of the most traded Amarr items
+    assert 'href="/items/' not in page  # no Jita row, so no Jita page to link to
     assert '<link rel="canonical" href="https://evemarket-analyzer.online/amarr/">' in page
 
 
@@ -110,13 +112,13 @@ def test_market_without_candidates_or_with_stale_data_is_still_indexable(client)
     assert '<meta name="robots" content="index, follow">' in http.get("/hek/").text
 
 
-def test_market_top_items_link_to_their_item_page_whatever_the_jita_status(client):
+def test_market_top_items_link_to_their_market_page_whatever_the_jita_status(client):
     http, db_path = client
     seed_item(db_path, 35, "Pyerite", "DESCARTADO")      # Jita row: the item page exists
     _enable(db_path, "amarr")
     _seed_market_item(db_path, "amarr", 35, "Pyerite")
 
-    assert '<a href="/items/35-pyerite">Pyerite</a>' in http.get("/amarr/").text
+    assert '<a href="/amarr/items/35-pyerite">Pyerite</a>' in http.get("/amarr/").text
 
 
 def test_market_item_names_are_html_escaped(client):

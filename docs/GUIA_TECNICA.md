@@ -61,7 +61,7 @@ Estado de esta guía: 2026-12-10.
 | `finance/` | Motor financiero EF-02 en `Decimal`, puro y determinista: comisiones, impuestos, recorrido del libro, beneficio, precios objetivo, capital, escenarios y perfil efectivo del jugador. Reglas con fuente en `docs/EF02_REGLAS_DE_COMISIONES.md`. |
 | `scheduler/` | Motores: `run.py` (mercado e histórico), `orders_run.py` (posiciones), `arbitrage_job.py` (oportunidades de arbitraje), `indexnow_job.py` (aviso diario de URLs nuevas). |
 | `storage/` | Esquema (`schema.sql`) y migraciones (`db.py`), base de usuarios (`users_db.py`), cifrado de tokens (`token_crypto.py`), registro de ajustes editables (`settings_registry.py`), estaciones de arbitraje. |
-| `backend/api/` | FastAPI: rutas públicas (`main.py`), privadas (`private.py`), cuentas (`auth.py`, `me.py`), simulador (`finance.py`), Screener personalizado (`personalize.py`), arbitraje, analítica con consentimiento, páginas HTML para SEO (`pages.py`, `market_pages.py`), IndexNow, endurecimiento (`security.py`, `seo.py`, `ratelimit.py`). |
+| `backend/api/` | FastAPI: rutas públicas (`main.py`), privadas (`private.py`), cuentas (`auth.py`, `me.py`), simulador (`finance.py`), Screener personalizado (`personalize.py`), arbitraje, analítica con consentimiento, páginas HTML para SEO (`pages.py`, `market_pages.py`, `market_item_pages.py`), IndexNow, endurecimiento (`security.py`, `seo.py`, `ratelimit.py`). |
 | `frontend/app/` | PWA React: Screener (`App.tsx`), arbitraje (`ArbitragePage.tsx`), puntaje, simulador, comisiones propias, perfil, portada; textos en `src/i18n`. |
 | `notifications/` | Eventos de dominio y despacho a Telegram, con cola duradera de reintentos (`outbox`). |
 | `reporting/` | Registro Excel de oportunidades (modo local) e informe por consola de estados. |
@@ -165,8 +165,10 @@ Rutas privadas del dueño, detrás de Cloudflare Access (`/api/private/*`): wall
 ejecuciones, ajustes de los motores, abrir un ítem en el cliente del juego, métricas de uso.
 
 Páginas HTML generadas en el servidor para buscadores: `/items/{id}-{slug}` (una por ítem, todas
-indexables), `/items`, portadas por mercado (`/jita/`, `/es/jita/`…, todas indexables), `/privacy`, `/sitemap.xml`,
-`robots.txt`, `llms.txt` y el archivo de clave de IndexNow.
+indexables), `/items`, portadas por mercado (`/jita/`, `/es/jita/`…, todas indexables), fichas por mercado
+(`/amarr/items/{id}-{slug}` y el índice `/amarr/items`, en `market_item_pages.py`: el sitemap y los enlaces solo
+incluyen los 400 ítems más operados de cada mercado distinto de Jita; `/jita/items/...` redirige a `/items/...`),
+`/privacy`, `/sitemap.xml`, `robots.txt`, `llms.txt` y el archivo de clave de IndexNow.
 
 ## 9. Seguridad
 
