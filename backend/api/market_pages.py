@@ -13,6 +13,7 @@ from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
 
 from backend.api.deps import _db
+from backend.api.market_item_pages import market_item_path, market_top_items
 from backend.api.pages import (
     _STATUS_PLACEHOLDERS, BASE_URL, CHROME_EN, INDEXABLE_STATUSES, SITEMAP_LANGS, _e, _html,
     _isk, _json_ld, _not_found, _page, _pct, item_path, lang_path,
@@ -41,6 +42,7 @@ T = {
         "item": "Item", "roi": "ROI", "buy": "Best buy", "sell": "Best sell", "trades": "Trades/day",
         "open": "Open the live {market} screener with filters and sorting",
         "hubs": "Other trade hubs", "crumb": "Screener",
+        "all": "See the {count} most traded items in {market}",
         "chrome": CHROME_EN,
     },
     "es": {
@@ -54,6 +56,7 @@ T = {
         "item": "Ítem", "roi": "ROI", "buy": "Mejor compra", "sell": "Mejor venta", "trades": "Operaciones/día",
         "open": "Abrir el screener de {market} en vivo, con filtros y orden",
         "hubs": "Otros mercados", "crumb": "Screener",
+        "all": "Ver los {count} ítems más operados en {market} (en inglés)",
         "chrome": {
             "screener": "Screener", "items": "Todos los ítems (EN)", "cta": "Abrir el Screener",
             "disclaimer": (
@@ -74,6 +77,7 @@ T = {
         "item": "Item", "roi": "ROI", "buy": "Bester Kauf", "sell": "Bester Verkauf", "trades": "Trades/Tag",
         "open": "Den Live-Screener für {market} mit Filtern und Sortierung öffnen",
         "hubs": "Weitere Handelszentren", "crumb": "Screener",
+        "all": "Die {count} meistgehandelten Artikel in {market} (auf Englisch)",
         "chrome": {
             "screener": "Screener", "items": "Alle Items (EN)", "cta": "Screener öffnen",
             "disclaimer": (
@@ -94,6 +98,7 @@ T = {
         "item": "Objet", "roi": "ROI", "buy": "Meilleur achat", "sell": "Meilleure vente", "trades": "Échanges/jour",
         "open": "Ouvrir le screener de {market} en direct, avec filtres et tri",
         "hubs": "Autres hubs commerciaux", "crumb": "Screener",
+        "all": "Voir les {count} objets les plus échangés à {market} (en anglais)",
         "chrome": {
             "screener": "Screener", "items": "Tous les objets (EN)", "cta": "Ouvrir le Screener",
             "disclaimer": (
@@ -114,6 +119,7 @@ T = {
         "item": "Oggetto", "roi": "ROI", "buy": "Miglior acquisto", "sell": "Miglior vendita", "trades": "Scambi/giorno",
         "open": "Apri lo screener di {market} dal vivo, con filtri e ordinamento",
         "hubs": "Altri hub commerciali", "crumb": "Screener",
+        "all": "Vedi i {count} oggetti più scambiati a {market} (in inglese)",
         "chrome": {
             "screener": "Screener", "items": "Tutti gli oggetti (EN)", "cta": "Apri lo Screener",
             "disclaimer": (
@@ -165,6 +171,7 @@ def _render(lang: str, slug: str) -> HTMLResponse:
         hubs = conn.execute(
             "SELECT market_id, name FROM market WHERE enabled = 1 ORDER BY sort_order, market_id",
         ).fetchall()
+        top_ids = set() if slug == DEFAULT_MARKET else {r["type_id"] for r in market_top_items(conn, slug)}
     finally:
         conn.close()
 
@@ -177,11 +184,15 @@ def _render(lang: str, slug: str) -> HTMLResponse:
     def fill(template: str) -> str:
         return template.format(market=name, region=region, n=f"{candidates:,}", limit=TOP_LIMIT)
 
+    def item_href(r) -> str | None:
+        """The item's own page in this market (phase 2) when it is in its top list, else its Jita page."""
+        if r["type_id"] in top_ids:
+            return market_item_path(slug, r["type_id"], r["name"])
+        return item_path(r["type_id"], r["name"]) if r["jita_status"] is not None else None
+
     table_rows = "".join(
         "<tr><td>"
-        # Item pages (all hubs) exist for every item with a row in Jita, and all of them are indexable.
-        + (f'<a href="{_e(item_path(r["type_id"], r["name"]))}">{_e(r["name"])}</a>'
-           if r["jita_status"] is not None else _e(r["name"]))
+        + (f'<a href="{_e(item_href(r))}">{_e(r["name"])}</a>' if item_href(r) else _e(r["name"]))
         + f'</td><td class="num pos">{_pct(r["roi"])}</td><td class="num">{_isk(r["best_buy"])}</td>'
         f'<td class="num">{_isk(r["best_sell"])}</td>'
         f'<td class="num">{r["avg_daily_order_count_7d"]:,.0f}</td></tr>'
@@ -210,6 +221,8 @@ def _render(lang: str, slug: str) -> HTMLResponse:
         f'<li>{_e(text["k_updated"])}: <b>{_e(updated_text)}</b></li></ul>'
         f'<ul class="hubs" aria-label="{_e(text["hubs"])}">{hub_links}</ul>'
         + table
+        + (f'<p><a href="/{_e(slug)}/items">{_e(text["all"].format(count=len(top_ids), market=name))}</a></p>'
+           if top_ids else "")
         + f'<p><a class="cta" href="{_e(home)}?market={_e(slug)}">{_e(fill(text["open"]))}</a></p>'
     )
     path = market_path(lang, slug)

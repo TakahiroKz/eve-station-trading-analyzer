@@ -62,7 +62,21 @@ Criterio sugerido: pasar a fase 2 o 3 solo si al menos 3 de las 5 portadas del i
 indexadas y hay impresiones crecientes. Elegir la fase 3 antes que la 2 si las consultas comparan hubs
 ("jita vs amarr", "arbitraje") o si las fichas por ítem de los mercados menores salen como "rastreada sin indexar".
 
-## Fase 2: fichas de ítem por mercado, acotadas (pendiente)
+## Fase 2: fichas de ítem por mercado, acotadas (hecha el 2026-12-18)
+
+Implementada en `backend/api/market_item_pages.py`, con dos cambios respecto al plan de abajo:
+
+- **Sin `noindex`.** Toda ficha de un ítem con fila en ese mercado responde 200 con `index`, como el resto del
+  sitio (decisión del 2026-12-10). El tope de 400 ítems por mercado (más operados, media de 7 días) solo decide qué
+  fichas van al sitemap, al índice `/{mercado}/items` y a los enlaces internos. Un ítem sin fila en el mercado
+  redirige (301) a su ficha de Jita.
+- **Jita no se duplica:** `/jita/items/...` redirige a `/items/...`.
+- Enlaces: la tabla de los 5 hubs de cada ficha apunta a la ficha del ítem en cada mercado (si está en su top), y
+  la portada de cada mercado enlaza su top 10 y su índice. +1.604 URLs en el sitemap (4 mercados × 400 + 4 índices);
+  IndexNow las envía solo en su ejecución diaria.
+
+Plan original:
+
 
 - Rutas `/{mercado}/items/{id}-{slug}` (y el índice `/{mercado}/items`) solo para los ~300–500 ítems más
   líquidos de cada mercado (ordenar por `avg_daily_order_count_7d`, estados indexables). El resto no se
